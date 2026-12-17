@@ -84,10 +84,6 @@ def process_audio(audio_path: str) -> dict:
     return translate_transcript(transcript)
 
 
-def transcription_worker(app: FastAPI):
-    raise RuntimeError("Use the async transcription worker registered by the app lifespan")
-
-
 async def _transcription_worker(app: FastAPI) -> None:
     queue = app.state.queue
     while True:

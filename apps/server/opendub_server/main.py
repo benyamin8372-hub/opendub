@@ -140,7 +140,9 @@ def _client_ip(request: Request) -> str:
 
 async def _job_retention_worker(app: FastAPI) -> None:
     while True:
-        await asyncio.to_thread(app.state.job_store.cleanup_expired)
+        expired_ids = await asyncio.to_thread(app.state.job_store.cleanup_expired)
+        for job_id in expired_ids:
+            app.state.jobs.pop(job_id, None)
         await asyncio.sleep(JOB_CLEANUP_INTERVAL_SECONDS)
 
 

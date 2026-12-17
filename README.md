@@ -2,13 +2,13 @@
 
 **Local-first English → Persian subtitles and dubbing.**
 
-OpenDub is an open-source project for generating natural Persian subtitles from English audio and video while keeping media on the user's device by default.
+OpenDub generates natural Persian subtitles from English audio and video while keeping media on the user's device by default.
 
-## Current status
+## Project status
 
-The project is in its initial development stage. The first milestone is a tested subtitle-rendering core and a small CLI. Local speech recognition and translation adapters will be added in subsequent milestones; this repository does not yet claim end-to-end transcription.
+OpenDub is in early development. The first milestone provides validated subtitle rendering (SRT, WebVTT, TXT). The next milestone adds a local English speech-recognition adapter powered by faster-whisper.
 
-## v0.1 direction
+## Scope
 
 - English → Persian only.
 - Local-first processing; no account or telemetry.
@@ -18,7 +18,7 @@ The project is in its initial development stage. The first milestone is a tested
 
 ## Development
 
-Requirements: Node.js 20+ and pnpm 9+.
+Requirements: Node.js 20+, pnpm 9+.
 
 ```bash
 pnpm install
@@ -26,7 +26,8 @@ pnpm test
 pnpm build
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the development workflow.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines.
+See [packages/models](packages/models/README.md) for the local ASR adapter.
 
 ## License
 

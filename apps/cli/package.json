@@ -10,6 +10,7 @@
     "build": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@opendub/core": "workspace:*"
+    "@opendub/core": "workspace:*",
+    "@opendub/models": "workspace:*"
   }
 }

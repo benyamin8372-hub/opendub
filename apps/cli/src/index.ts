@@ -1,21 +1,27 @@
 #!/usr/bin/env node
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   parseSubtitleSegments,
   renderSubtitle,
   type SubtitleFormat
 } from "@opendub/core";
+import { FasterWhisperAdapter } from "@opendub/models";
+import { extractAudio } from "./media.js";
 
 const FORMATS: readonly SubtitleFormat[] = ["srt", "vtt", "txt"];
+const MODELS = ["tiny", "base", "small", "medium", "large-v3"] as const;
+type ModelName = typeof MODELS[number];
 
 function usage(): void {
   process.stdout.write(
-    "OpenDub — English → Persian subtitle toolkit\n\n" +
-    "Usage:\n" +
-    "  opendub render <segments.json> --format <srt|vtt|txt> [--out <file>]\n" +
-    "  opendub --help\n\n" +
-    "The JSON input must be an array of { start, end, text } segments.\n"
+    "OpenDub — English → Persian subtitle toolkit\\n\\n" +
+    "Usage:\\n" +
+    "  opendub render <segments.json> --format <srt|vtt|txt> [--out <file>]\\n" +
+    "  opendub transcribe <media-file> [--model <tiny|base|small|medium|large-v3>] [--out <file>]\\n" +
+    "  opendub --help\\n"
   );
 }
 
@@ -24,40 +30,76 @@ function option(args: readonly string[], name: string): string | undefined {
   return index >= 0 ? args[index + 1] : undefined;
 }
 
-async function main(args: readonly string[]): Promise<void> {
-  const [command, inputPath] = args;
-
-  if (command === "--help" || command === "-h" || command === undefined) {
-    usage();
-    return;
-  }
-
-  if (command !== "render" || inputPath === undefined) {
-    usage();
-    throw new Error("Unknown command or missing input file.");
-  }
-
+async function renderCommand(args: readonly string[]): Promise<void> {
+  const inputPath = args[1];
+  if (inputPath === undefined) throw new Error("Missing segments JSON file.");
   const formatValue = option(args, "--format");
   if (formatValue === undefined || !FORMATS.includes(formatValue as SubtitleFormat)) {
     throw new Error("Choose a supported format with --format srt|vtt|txt.");
   }
-
   const format = formatValue as SubtitleFormat;
   const outputPath = option(args, "--out") ??
     join(dirname(resolve(inputPath)), `${basename(inputPath, extname(inputPath))}.${format}`);
-
   const raw: unknown = JSON.parse(await readFile(inputPath, "utf8"));
   const segments = parseSubtitleSegments(raw);
-  const output = renderSubtitle(segments, format);
-  await writeFile(outputPath, output, "utf8");
+  await writeFile(outputPath, renderSubtitle(segments, format), "utf8");
+  process.stdout.write(`Wrote ${segments.length} segment(s) as ${format.toUpperCase()} to ${outputPath}\\n`);
+}
 
-  process.stdout.write(
-    `Wrote ${segments.length} segment(s) as ${format.toUpperCase()} to ${outputPath}\n`
-  );
+async function transcribeCommand(args: readonly string[]): Promise<void> {
+  const inputPath = args[1];
+  if (inputPath === undefined || inputPath.startsWith("--")) {
+    throw new Error("Usage: opendub transcribe <media-file> [--model <name>] [--out <file>]");
+  }
+  const modelValue = option(args, "--model") ?? "base";
+  if (!MODELS.includes(modelValue as ModelName)) {
+    throw new Error(`Unsupported model: ${modelValue}`);
+  }
+  const model = modelValue as ModelName;
+  const outputPath = resolve(option(args, "--out") ??
+    join(dirname(resolve(inputPath)), `${basename(inputPath, extname(inputPath))}.en.json`));
+  const ffmpegExecutable = option(args, "--ffmpeg") ?? "ffmpeg";
+  const pythonExecutable = option(args, "--python") ?? "python3";
+  const workerPath = fileURLToPath(new URL("../../../packages/models/python/worker.py", import.meta.url));
+  const temporaryDirectory = await mkdtemp(join(tmpdir(), "opendub-"));
+  const wavPath = join(temporaryDirectory, "audio.wav");
+
+  try {
+    process.stdout.write("Extracting audio with FFmpeg...\\n");
+    await extractAudio(resolve(inputPath), wavPath, ffmpegExecutable);
+    process.stdout.write(`Transcribing locally with faster-whisper (${model})...\\n`);
+    const recognizer = new FasterWhisperAdapter({
+      workerPath,
+      model,
+      device: "cpu",
+      computeType: "int8",
+      pythonExecutable
+    });
+    const result = await recognizer.transcribe({ mediaPath: wavPath });
+    await writeFile(outputPath, `${JSON.stringify(result, null, 2)}\\n`, "utf8");
+    process.stdout.write(
+      `Transcribed ${result.segments.length} segment(s) / ${result.duration.toFixed(1)} seconds.\\n` +
+      `English transcript saved to ${outputPath}\\n`
+    );
+  } finally {
+    await rm(temporaryDirectory, { recursive: true, force: true });
+  }
+}
+
+async function main(args: readonly string[]): Promise<void> {
+  const [command] = args;
+  if (command === "--help" || command === "-h" || command === undefined) {
+    usage();
+    return;
+  }
+  if (command === "render") return renderCommand(args);
+  if (command === "transcribe") return transcribeCommand(args);
+  usage();
+  throw new Error(`Unknown command: ${command}`);
 }
 
 main(process.argv.slice(2)).catch((error: unknown) => {
   const message = error instanceof Error ? error.message : "Unexpected error";
-  process.stderr.write(`opendub: ${message}\n`);
+  process.stderr.write(`opendub: ${message}\\n`);
   process.exitCode = 1;
 });

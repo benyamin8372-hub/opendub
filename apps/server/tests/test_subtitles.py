@@ -34,17 +34,33 @@ def test_render_txt():
     assert content == "سلام. به OpenDub خوش آمدید.\n"
 
 
+def _register(client):
+    response = client.post(
+        "/v1/auth/register",
+        json={"username": "subtitle_test", "password": "a-very-strong-test-password"},
+    )
+    assert response.status_code == 201
+    return response.json()["user_id"], {
+        "Authorization": f"Bearer {response.json()['access_token']}"
+    }
+
+
 def test_subtitle_download_endpoint_and_pending_state():
     with TestClient(main.create_app()) as client:
+        user_id, headers = _register(client)
         pending = main.Job(
             id="pending-job",
             filename="sample.wav",
             size_bytes=10,
             audio_path="/tmp/nonexistent",
+            owner_id=user_id,
             status="processing",
         )
         client.app.state.jobs[pending.id] = pending
-        response = client.get(f"/v1/jobs/{pending.id}/subtitles?format=srt")
+        response = client.get(
+            f"/v1/jobs/{pending.id}/subtitles?format=srt",
+            headers=headers,
+        )
         assert response.status_code == 409
 
         completed = main.Job(
@@ -52,16 +68,23 @@ def test_subtitle_download_endpoint_and_pending_state():
             filename="sample.wav",
             size_bytes=10,
             audio_path="/tmp/nonexistent",
+            owner_id=user_id,
             status="completed",
             transcript=TRANSCRIPT,
         )
         client.app.state.jobs[completed.id] = completed
-        response = client.get(f"/v1/jobs/{completed.id}/subtitles?format=srt")
+        response = client.get(
+            f"/v1/jobs/{completed.id}/subtitles?format=srt",
+            headers=headers,
+        )
         assert response.status_code == 200
         assert response.headers["content-disposition"].endswith(
             'filename="opendub-completed-job.srt"'
         )
         assert "سلام." in response.text
 
-        invalid = client.get(f"/v1/jobs/{completed.id}/subtitles?format=pdf")
+        invalid = client.get(
+            f"/v1/jobs/{completed.id}/subtitles?format=pdf",
+            headers=headers,
+        )
         assert invalid.status_code == 422

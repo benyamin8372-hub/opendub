@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -33,14 +35,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.File
-import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.charset.StandardCharsets
 import java.util.UUID
 
 class MainActivity : ComponentActivity() {
@@ -58,12 +61,19 @@ class MainActivity : ComponentActivity() {
 private fun OpenDubHome() {
     val context = LocalContext.current
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    val tokenStore = remember(context) { SecureTokenStore(context) }
     var serverUrl by remember { mutableStateOf("https://YOUR-SERVER-HOST") }
     var selectedUri by remember { mutableStateOf<Uri?>(null) }
     var selectedVideoName by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf("هنوز ویدئویی انتخاب نشده است.") }
     var isProcessing by remember { mutableStateOf(false) }
+    var isAuthenticating by remember { mutableStateOf(false) }
     var subtitleContent by remember { mutableStateOf<String?>(null) }
+    var username by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var registerMode by remember { mutableStateOf(false) }
+    var accessToken by remember { mutableStateOf(tokenStore.readToken()) }
+    var accountUsername by remember { mutableStateOf(tokenStore.readUsername().orEmpty()) }
 
     val videoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -71,7 +81,7 @@ private fun OpenDubHome() {
         if (uri != null) {
             selectedUri = uri
             selectedVideoName = queryDisplayName(context, uri) ?: uri.lastPathSegment ?: "ویدئوی انتخاب‌شده"
-            status = "ویدئو انتخاب شد. برای شروع پردازش، نشانی سرور را تنظیم کنید."
+            status = "ویدئو انتخاب شد."
             subtitleContent = null
             try {
                 context.contentResolver.takePersistableUriPermission(
@@ -107,6 +117,7 @@ private fun OpenDubHome() {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
                     .padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
@@ -125,12 +136,127 @@ private fun OpenDubHome() {
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 20.dp),
-                    enabled = !isProcessing
+                    enabled = !isProcessing && !isAuthenticating
                 )
+
+                if (accessToken == null) {
+                    Text(
+                        text = if (registerMode) "ساخت حساب OpenDub" else "ورود به حساب OpenDub",
+                        modifier = Modifier.padding(top = 20.dp),
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    OutlinedTextField(
+                        value = username,
+                        onValueChange = { username = it },
+                        label = { Text("نام کاربری") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                        enabled = !isAuthenticating
+                    )
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = { Text("گذرواژه") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                        enabled = !isAuthenticating
+                    )
+                    Button(
+                        onClick = {
+                            val baseUrl = serverUrl.trim().trimEnd('/')
+                            if (!baseUrl.startsWith("https://")) {
+                                status = "نشانی سرور باید با https:// شروع شود."
+                                return@Button
+                            }
+                            if (username.isBlank() || password.isBlank()) {
+                                status = "نام کاربری و گذرواژه را وارد کنید."
+                                return@Button
+                            }
+                            isAuthenticating = true
+                            status = if (registerMode) "در حال ساخت حساب..." else "در حال ورود..."
+                            Thread {
+                                try {
+                                    val result = authenticateUser(
+                                        baseUrl = baseUrl,
+                                        username = username.trim(),
+                                        password = password,
+                                        register = registerMode
+                                    )
+                                    tokenStore.save(result.first, result.second)
+                                    mainHandler.post {
+                                        accessToken = result.first
+                                        accountUsername = result.second
+                                        password = ""
+                                        isAuthenticating = false
+                                        status = "ورود موفق بود. اکنون می‌توانید ویدئو را پردازش کنید."
+                                    }
+                                } catch (error: Exception) {
+                                    mainHandler.post {
+                                        isAuthenticating = false
+                                        status = "ورود یا ثبت‌نام ناموفق بود: ${error.message ?: "خطای ناشناخته"}"
+                                    }
+                                }
+                            }.start()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp),
+                        enabled = !isAuthenticating
+                    ) {
+                        Text(if (isAuthenticating) "لطفاً صبر کنید..." else if (registerMode) "ایجاد حساب" else "ورود")
+                    }
+                    Button(
+                        onClick = { registerMode = !registerMode },
+                        modifier = Modifier.padding(top = 4.dp),
+                        enabled = !isAuthenticating
+                    ) {
+                        Text(if (registerMode) "قبلاً حساب دارم؛ ورود" else "ساخت حساب جدید")
+                    }
+                    Text(
+                        text = "گذرواژه باید حداقل ۱۰ نویسه داشته باشد. توکن ورود روی دستگاه رمزگذاری می‌شود.",
+                        modifier = Modifier.padding(top = 6.dp),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                } else {
+                    Text(
+                        text = "حساب فعال: $accountUsername",
+                        modifier = Modifier.padding(top = 18.dp),
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Button(
+                        onClick = {
+                            val oldToken = accessToken
+                            tokenStore.clear()
+                            accessToken = null
+                            accountUsername = ""
+                            password = ""
+                            status = "از حساب خارج شدید."
+                            if (oldToken != null) {
+                                Thread {
+                                    try {
+                                        revokeSession(serverUrl.trim().trimEnd('/'), oldToken)
+                                    } catch (_: Exception) {
+                                        // Local credentials are already deleted; server expiry remains the fallback.
+                                    }
+                                }.start()
+                            }
+                        },
+                        modifier = Modifier.padding(top = 8.dp),
+                        enabled = !isProcessing
+                    ) {
+                        Text("خروج از حساب")
+                    }
+                }
+
                 Button(
                     onClick = { videoPicker.launch(arrayOf("video/*")) },
                     modifier = Modifier.padding(top = 18.dp),
-                    enabled = !isProcessing
+                    enabled = !isProcessing && !isAuthenticating
                 ) {
                     Text("انتخاب ویدئو")
                 }
@@ -144,6 +270,7 @@ private fun OpenDubHome() {
                 Button(
                     onClick = {
                         val uri = selectedUri ?: return@Button
+                        val token = accessToken ?: return@Button
                         val baseUrl = serverUrl.trim().trimEnd('/')
                         if (!baseUrl.startsWith("https://")) {
                             status = "نشانی سرور باید با https:// شروع شود."
@@ -155,13 +282,17 @@ private fun OpenDubHome() {
                         Thread {
                             try {
                                 val audioFile = extractAudio(context, uri)
-                                mainHandler.post { status = "صدا استخراج شد؛ در حال ارسال به سرور..." }
-                                val jobId = try { uploadAudio(baseUrl, audioFile) } finally { audioFile.delete() }
+                                mainHandler.post { status = "صدا استخراج شد؛ در حال ارسال امن به سرور..." }
+                                val jobId = try {
+                                    uploadAudio(baseUrl, audioFile, token)
+                                } finally {
+                                    audioFile.delete()
+                                }
                                 mainHandler.post { status = "فایل ارسال شد؛ در انتظار پردازش و ترجمه..." }
-                                waitForCompletion(baseUrl, jobId) { message ->
+                                waitForCompletion(baseUrl, jobId, token) { message ->
                                     mainHandler.post { status = message }
                                 }
-                                val srt = downloadSubtitle(baseUrl, jobId)
+                                val srt = downloadSubtitle(baseUrl, jobId, token)
                                 mainHandler.post {
                                     subtitleContent = srt
                                     isProcessing = false
@@ -169,24 +300,31 @@ private fun OpenDubHome() {
                                 }
                             } catch (error: Exception) {
                                 mainHandler.post {
+                                    if (error.message?.contains("HTTP 401") == true) {
+                                        tokenStore.clear()
+                                        accessToken = null
+                                        accountUsername = ""
+                                        status = "نشست شما منقضی یا باطل شده است؛ دوباره وارد شوید."
+                                    } else {
+                                        status = "پردازش ناموفق بود: ${error.message ?: "خطای ناشناخته"}"
+                                    }
                                     isProcessing = false
-                                    status = "پردازش ناموفق بود: ${error.message ?: "خطای ناشناخته"}"
                                 }
                             }
                         }.start()
                     },
-                    modifier = Modifier.padding(top = 16.dp),
-                    enabled = selectedUri != null && !isProcessing
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 16.dp),
+                    enabled = selectedUri != null && accessToken != null && !isProcessing && !isAuthenticating
                 ) {
                     Text(if (isProcessing) "در حال پردازش..." else "شروع پردازش")
                 }
                 if (subtitleContent != null) {
                     Button(
                         onClick = {
-                            saveSubtitle.launch(
-                                (selectedVideoName?.substringBeforeLast('.', selectedVideoName ?: "subtitle")
-                                    ?: "subtitle") + ".fa.srt"
-                            )
+                            val baseName = selectedVideoName?.substringBeforeLast('.', "subtitle") ?: "subtitle"
+                            saveSubtitle.launch("$baseName.fa.srt")
                         },
                         modifier = Modifier.padding(top = 12.dp)
                     ) {
@@ -200,6 +338,54 @@ private fun OpenDubHome() {
                 )
             }
         }
+    }
+}
+
+private fun authenticateUser(
+    baseUrl: String,
+    username: String,
+    password: String,
+    register: Boolean
+): Pair<String, String> {
+    val endpoint = if (register) "register" else "login"
+    val connection = (URL("$baseUrl/v1/auth/$endpoint").openConnection() as HttpURLConnection).apply {
+        requestMethod = "POST"
+        doOutput = true
+        connectTimeout = 20_000
+        readTimeout = 30_000
+        setRequestProperty("Content-Type", "application/json; charset=utf-8")
+    }
+    try {
+        val payload = JSONObject()
+            .put("username", username)
+            .put("password", password)
+            .toString()
+        connection.outputStream.use {
+            it.write(payload.toByteArray(StandardCharsets.UTF_8))
+        }
+        val code = connection.responseCode
+        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+        val body = stream?.bufferedReader()?.use(BufferedReader::readText).orEmpty()
+        if (code !in 200..299) error("HTTP $code: $body")
+        val response = JSONObject(body)
+        return response.getString("access_token") to response.getString("username")
+    } finally {
+        connection.disconnect()
+    }
+}
+
+private fun revokeSession(baseUrl: String, accessToken: String) {
+    if (!baseUrl.startsWith("https://")) return
+    val connection = (URL("$baseUrl/v1/auth/logout").openConnection() as HttpURLConnection).apply {
+        requestMethod = "POST"
+        connectTimeout = 10_000
+        readTimeout = 10_000
+        setRequestProperty("Authorization", "Bearer $accessToken")
+    }
+    try {
+        connection.responseCode
+    } finally {
+        connection.disconnect()
     }
 }
 
@@ -245,17 +431,21 @@ private fun extractAudio(context: Context, videoUri: Uri): File {
         throw error
     } finally {
         extractor.release()
-        try { muxer?.release() } catch (_: Exception) { }
+        try {
+            muxer?.release()
+        } catch (_: Exception) {
+        }
     }
 }
 
-private fun uploadAudio(baseUrl: String, audioFile: File): String {
+private fun uploadAudio(baseUrl: String, audioFile: File, accessToken: String): String {
     val boundary = "OpenDub-${UUID.randomUUID()}"
     val connection = (URL("$baseUrl/v1/jobs").openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"
         doOutput = true
         connectTimeout = 30_000
         readTimeout = 120_000
+        setRequestProperty("Authorization", "Bearer $accessToken")
         setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
     }
     try {
@@ -269,26 +459,32 @@ private fun uploadAudio(baseUrl: String, audioFile: File): String {
         val code = connection.responseCode
         val stream = if (code in 200..299) connection.inputStream else connection.errorStream
         val body = stream?.bufferedReader()?.use(BufferedReader::readText).orEmpty()
-        if (code !in 200..299) error("سرور خطای $code برگرداند: $body")
+        if (code !in 200..299) error("HTTP $code: $body")
         return JSONObject(body).getString("id")
     } finally {
         connection.disconnect()
     }
 }
 
-private fun waitForCompletion(baseUrl: String, jobId: String, onProgress: (String) -> Unit) {
+private fun waitForCompletion(
+    baseUrl: String,
+    jobId: String,
+    accessToken: String,
+    onProgress: (String) -> Unit
+) {
     val deadline = System.currentTimeMillis() + 2 * 60 * 60 * 1000L
     while (System.currentTimeMillis() < deadline) {
         val connection = (URL("$baseUrl/v1/jobs/$jobId").openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 15_000
             readTimeout = 30_000
+            setRequestProperty("Authorization", "Bearer $accessToken")
         }
         val result = try {
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val body = stream?.bufferedReader()?.use(BufferedReader::readText).orEmpty()
-            if (code !in 200..299) error("خطای بررسی وضعیت: HTTP $code")
+            if (code !in 200..299) error("HTTP $code: $body")
             JSONObject(body)
         } finally {
             connection.disconnect()
@@ -305,15 +501,19 @@ private fun waitForCompletion(baseUrl: String, jobId: String, onProgress: (Strin
     error("زمان انتظار برای پردازش به پایان رسید.")
 }
 
-private fun downloadSubtitle(baseUrl: String, jobId: String): String {
+private fun downloadSubtitle(baseUrl: String, jobId: String, accessToken: String): String {
     val connection = (URL("$baseUrl/v1/jobs/$jobId/subtitles?format=srt").openConnection() as HttpURLConnection).apply {
         requestMethod = "GET"
         connectTimeout = 15_000
         readTimeout = 60_000
+        setRequestProperty("Authorization", "Bearer $accessToken")
     }
     try {
         val code = connection.responseCode
-        if (code !in 200..299) error("دریافت زیرنویس ناموفق بود: HTTP $code")
+        if (code !in 200..299) {
+            val body = connection.errorStream?.bufferedReader()?.use(BufferedReader::readText).orEmpty()
+            error("HTTP $code: $body")
+        }
         return connection.inputStream.bufferedReader(Charsets.UTF_8).use(BufferedReader::readText)
     } finally {
         connection.disconnect()

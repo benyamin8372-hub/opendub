@@ -247,3 +247,68 @@ def test_job_history_is_owner_scoped_and_paginated():
         )
         assert invalid_cursor.status_code == 422
 
+
+
+def test_worker_survives_transient_job_status_persistence_error(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "UPLOAD_DIR", tmp_path)
+    monkeypatch.setattr(main, "MAX_CONCURRENT_JOBS", 1)
+    monkeypatch.setattr(
+        main,
+        "transcribe_audio",
+        lambda path: {
+            "language": "en",
+            "language_probability": 0.99,
+            "duration": 1.0,
+            "segments": [{"start": 0.0, "end": 1.0, "text": "Hello."}],
+            "text": "Hello.",
+        },
+    )
+    monkeypatch.setattr(
+        main,
+        "translate_transcript",
+        lambda transcript: {
+            **transcript,
+            "translated_text": "سلام.",
+            "translated_segments": [{"start": 0.0, "end": 1.0, "text": "سلام."}],
+            "target_language": "fa",
+        },
+    )
+
+    with TestClient(main.create_app()) as client:
+        headers = _register(client, "worker_recovery")
+        original_update = client.app.state.job_store.update
+        fail_once = [True]
+
+        def flaky_update(job_id, status, transcript=None, error=None):
+            if status == "processing" and fail_once[0]:
+                fail_once[0] = False
+                raise RuntimeError("simulated transient database error")
+            return original_update(job_id, status, transcript=transcript, error=error)
+
+        client.app.state.job_store.update = flaky_update
+
+        job_ids = []
+        for filename in ("first.wav", "second.wav"):
+            response = client.post(
+                "/v1/jobs",
+                headers={"Authorization": headers["Authorization"]},
+                files={"audio": (filename, b"sample audio bytes", "audio/wav")},
+            )
+            assert response.status_code == 202
+            job_ids.append(response.json()["id"])
+
+        deadline = time.time() + 5
+        results = {}
+        while time.time() < deadline:
+            for job_id in job_ids:
+                results[job_id] = client.get(
+                    f"/v1/jobs/{job_id}",
+                    headers={"Authorization": headers["Authorization"]},
+                ).json()
+            if all(item["status"] in {"completed", "failed"} for item in results.values()):
+                break
+            time.sleep(0.02)
+
+        assert results[job_ids[0]]["status"] == "failed"
+        assert results[job_ids[1]]["status"] == "completed"
+        assert client.app.state.processing_jobs == 0

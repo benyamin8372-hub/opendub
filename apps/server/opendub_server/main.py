@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import logging
 import os
 import re
 import time
@@ -12,7 +13,7 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile, status, Response, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from opendub_server.auth import AuthStore, RateLimiter
 from opendub_server.job_store import JobStore
@@ -27,12 +28,14 @@ MAX_ACTIVE_JOBS_PER_USER = max(1, int(os.getenv("OPENDUB_MAX_ACTIVE_JOBS_PER_USE
 JOB_SUBMISSIONS_PER_HOUR = max(1, int(os.getenv("OPENDUB_JOB_SUBMISSIONS_PER_HOUR", "8")))
 AUTH_REGISTER_LIMIT = max(1, int(os.getenv("OPENDUB_AUTH_REGISTER_LIMIT", "5")))
 AUTH_LOGIN_LIMIT = max(1, int(os.getenv("OPENDUB_AUTH_LOGIN_LIMIT", "10")))
+AUTH_ACCOUNT_DELETE_LIMIT = max(1, int(os.getenv("OPENDUB_AUTH_ACCOUNT_DELETE_LIMIT", "3")))
 AUTH_RATE_WINDOW_SECONDS = max(60, int(os.getenv("OPENDUB_AUTH_RATE_WINDOW_SECONDS", "3600")))
 UPLOAD_DIR = Path(os.getenv("OPENDUB_UPLOAD_DIR", "/tmp/opendub/uploads"))
 DATABASE_PATH = Path(os.getenv("OPENDUB_DATABASE_PATH", "/tmp/opendub/data/opendub.sqlite3"))
 STALE_UPLOAD_TTL_SECONDS = max(3600, int(os.getenv("OPENDUB_STALE_UPLOAD_TTL_SECONDS", "86400")))
 JOB_RETENTION_SECONDS = max(3600, int(os.getenv("OPENDUB_JOB_RETENTION_SECONDS", "86400")))
 JOB_CLEANUP_INTERVAL_SECONDS = max(60, int(os.getenv("OPENDUB_JOB_CLEANUP_INTERVAL_SECONDS", "600")))
+LOGGER = logging.getLogger(__name__)
 TRUSTED_PROXY_IPS = {
     ip.strip() for ip in os.getenv("OPENDUB_TRUSTED_PROXIES", "").split(",") if ip.strip()
 }
@@ -70,6 +73,10 @@ class Credentials(BaseModel):
     password: str
 
 
+class AccountDeletionRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=128)
+
+
 def serialize_job(job: Job) -> JobResponse:
     return JobResponse(
         id=job.id,
@@ -99,20 +106,26 @@ async def _transcription_worker(app: FastAPI) -> None:
         if job is None:
             queue.task_done()
             continue
+
         job.status = "processing"
-        app.state.job_store.update(job.id, "processing")
         app.state.processing_jobs += 1
         try:
+            app.state.job_store.update(job.id, "processing")
             job.transcript = await asyncio.to_thread(process_audio, job.audio_path)
             job.status = "completed"
             app.state.job_store.update(job.id, "completed", transcript=job.transcript)
         except Exception:
             job.status = "failed"
             job.error = "Audio processing failed. Please retry the job."
-            app.state.job_store.update(job.id, "failed", error=job.error)
+            try:
+                app.state.job_store.update(job.id, "failed", error=job.error)
+            except Exception:
+                # A database outage must not permanently kill this worker.
+                LOGGER.exception("Could not persist failed status for job %s", job.id)
         finally:
-            Path(job.audio_path).unlink(missing_ok=True)
-            app.state.processing_jobs -= 1
+            with suppress(OSError):
+                Path(job.audio_path).unlink(missing_ok=True)
+            app.state.processing_jobs = max(0, app.state.processing_jobs - 1)
             queue.task_done()
 
 
@@ -292,6 +305,46 @@ def create_app() -> FastAPI:
             "token_type": "bearer",
             "expires_in": expires_in,
         }
+
+
+    @app.delete("/v1/auth/account")
+    async def delete_account(
+        request: Request,
+        confirmation: AccountDeletionRequest,
+    ):
+        user, _ = _authenticated_user(request)
+        _enforce_limit(
+            request,
+            f"account-delete:{user['id']}",
+            AUTH_ACCOUNT_DELETE_LIMIT,
+            3600,
+        )
+        if not request.app.state.auth_store.verify_credentials(
+            user["username"],
+            confirmation.password,
+        ):
+            raise HTTPException(status_code=401, detail="Current password is incorrect.")
+
+        # Serialize against new uploads so that a job cannot be created while
+        # the account's data is being removed. Never delete an account mid-job.
+        async with request.app.state.submit_lock:
+            if request.app.state.job_store.count_active(user["id"]) > 0:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Wait until all your active jobs finish before deleting the account.",
+                )
+            deleted_job_ids = request.app.state.auth_store.delete_user(user["id"])
+            if deleted_job_ids is None:
+                raise HTTPException(status_code=404, detail="Account not found.")
+            for job_id in deleted_job_ids:
+                for temporary_file in UPLOAD_DIR.glob(f"{job_id}*"):
+                    temporary_file.unlink(missing_ok=True)
+            for job_id, job in list(request.app.state.jobs.items()):
+                if job.owner_id == user["id"]:
+                    request.app.state.jobs.pop(job_id, None)
+
+        return {"status": "account_deleted"}
+
 
     @app.get("/v1/auth/me")
     async def auth_me(request: Request):

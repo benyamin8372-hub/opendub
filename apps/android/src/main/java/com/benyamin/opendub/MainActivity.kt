@@ -348,6 +348,23 @@ private fun OpenDubHome() {
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = uploadConsentAccepted,
+                        onCheckedChange = { uploadConsentAccepted = it },
+                        enabled = !isProcessing && !isAuthenticating
+                    )
+                    Text(
+                        text = "با ارسال صدا به سرور HTTPS موافقم. ویدئوی اصلی روی گوشی می‌ماند؛ صدای استخراج‌شده در مسیر عادی پس از تشخیص گفتار حذف می‌شود و متن ترجمه‌شده تا ۲۴ ساعت نگهداری می‌شود.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
                 Text(
                     text = "فرمت زیرنویس خروجی",
                     modifier = Modifier.padding(top = 18.dp),

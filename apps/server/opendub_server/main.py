@@ -27,6 +27,7 @@ MAX_ACTIVE_JOBS_PER_USER = max(1, int(os.getenv("OPENDUB_MAX_ACTIVE_JOBS_PER_USE
 JOB_SUBMISSIONS_PER_HOUR = max(1, int(os.getenv("OPENDUB_JOB_SUBMISSIONS_PER_HOUR", "8")))
 AUTH_REGISTER_LIMIT = max(1, int(os.getenv("OPENDUB_AUTH_REGISTER_LIMIT", "5")))
 AUTH_LOGIN_LIMIT = max(1, int(os.getenv("OPENDUB_AUTH_LOGIN_LIMIT", "10")))
+AUTH_ACCOUNT_DELETE_LIMIT = max(1, int(os.getenv("OPENDUB_AUTH_ACCOUNT_DELETE_LIMIT", "3")))
 AUTH_RATE_WINDOW_SECONDS = max(60, int(os.getenv("OPENDUB_AUTH_RATE_WINDOW_SECONDS", "3600")))
 UPLOAD_DIR = Path(os.getenv("OPENDUB_UPLOAD_DIR", "/tmp/opendub/uploads"))
 DATABASE_PATH = Path(os.getenv("OPENDUB_DATABASE_PATH", "/tmp/opendub/data/opendub.sqlite3"))
@@ -67,6 +68,10 @@ class JobResponse(BaseModel):
 
 class Credentials(BaseModel):
     username: str
+    password: str
+
+
+class AccountDeletionRequest(BaseModel):
     password: str
 
 
@@ -292,6 +297,43 @@ def create_app() -> FastAPI:
             "token_type": "bearer",
             "expires_in": expires_in,
         }
+
+
+    @app.delete("/v1/auth/account")
+    async def delete_account(
+        request: Request,
+        confirmation: AccountDeletionRequest,
+    ):
+        user, _ = _authenticated_user(request)
+        _enforce_limit(
+            request,
+            f"account-delete:{user['id']}",
+            AUTH_ACCOUNT_DELETE_LIMIT,
+            3600,
+        )
+        if not request.app.state.auth_store.verify_credentials(
+            user["username"],
+            confirmation.password,
+        ):
+            raise HTTPException(status_code=401, detail="Current password is incorrect.")
+
+        # Serialize against new uploads so that a job cannot be created while
+        # the account's data is being removed. Never delete an account mid-job.
+        async with request.app.state.submit_lock:
+            if request.app.state.job_store.count_active(user["id"]) > 0:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Wait until all your active jobs finish before deleting the account.",
+                )
+            deleted = request.app.state.auth_store.delete_user(user["id"])
+            if not deleted:
+                raise HTTPException(status_code=404, detail="Account not found.")
+            for job_id, job in list(request.app.state.jobs.items()):
+                if job.owner_id == user["id"]:
+                    request.app.state.jobs.pop(job_id, None)
+
+        return {"status": "account_deleted"}
+
 
     @app.get("/v1/auth/me")
     async def auth_me(request: Request):

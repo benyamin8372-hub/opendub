@@ -1,4 +1,5 @@
 import time
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
@@ -9,7 +10,7 @@ def test_uploaded_audio_is_transcribed_and_translated(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "UPLOAD_DIR", tmp_path)
 
     def fake_transcribe(path):
-        assert path.exists()
+        assert Path(path).exists()
         return {
             "language": "en",
             "language_probability": 0.99,

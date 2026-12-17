@@ -1,32 +1,30 @@
 # OpenDub Android
 
-Native Android application module built with Kotlin and Jetpack Compose.
+Native Android application built with Kotlin and Jetpack Compose.
 
-## Current status
+## Current online workflow
 
-This is an initial UI/build scaffold only. It does not yet select or process media, run speech recognition, translate text, download models, or produce subtitle files.
+1. Select a video using Android's document picker.
+2. Extract its existing audio track into a temporary M4A file on the device.
+3. Upload the audio to the configured OpenDub HTTPS server.
+4. Poll the job endpoint while the server runs faster-whisper and English-to-Persian translation.
+5. Download the generated Persian SRT and save it through Android's document picker.
 
-## Architecture direction
+The app does not currently perform speech recognition or translation on-device. Video files are not uploaded; only the extracted audio is sent to the configured server. The temporary audio file is deleted from the app cache after a successful upload. If upload or processing fails, the user sees an error message.
 
-- Native Android UI: Kotlin + Jetpack Compose.
-- On-device speech recognition and English-to-Persian translation are planned.
-- Model files will be downloaded separately from the APK and then used offline.
-- The existing TypeScript CLI and subtitle core remain in the repository.
+## Server configuration
 
-## Build locally
+Enter the deployed server base URL in the app, for example `https://opendub.example.com`. The app intentionally requires HTTPS and does not include a production server address. The server must implement the API documented in `apps/server/README.md`.
 
-Open the repository root in a compatible Android Studio release and sync the Gradle project. The Android module path is `apps/android`.
+## Important limitations
 
-The repository currently includes Gradle wrapper properties but not the wrapper scripts/JAR. Until those are added, use a local Gradle 9.6.0 installation and run:
+- This is an integration prototype, not a production-ready public release.
+- The UI currently displays textual processing states, not a precise percentage.
+- Processing can take a long time depending on video duration and server hardware.
+- The current backend keeps jobs in memory; server restarts lose active jobs and results.
+- Authentication, user quotas, upload abuse protection, and production deployment hardening are still required.
+- The app currently downloads SRT. VTT and TXT are available in the server API but are not yet exposed in the Android UI.
 
-```bash
-gradle :apps:android:assembleDebug
-```
+## Build checks
 
-## CI build
-
-The GitHub Actions workflow at `.github/workflows/android-apk.yml` builds the debug APK on pushes to `feat/android-native-foundation` and on manual workflow dispatch. Successful builds upload an artifact named `opendub-debug-apk` (retained for 14 days).
-
-## Compatibility
-
-minSdk is currently set to API 24 as an initial engineering baseline, not a promise that every device at this API level can run the AI models. Real-device performance and the final supported-device range must be established through testing.
+The pull-request workflow `.github/workflows/android-ci.yml` compiles the Kotlin sources without publishing an APK artifact.

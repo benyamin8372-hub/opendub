@@ -325,9 +325,12 @@ def create_app() -> FastAPI:
                     status_code=409,
                     detail="Wait until all your active jobs finish before deleting the account.",
                 )
-            deleted = request.app.state.auth_store.delete_user(user["id"])
-            if not deleted:
+            deleted_job_ids = request.app.state.auth_store.delete_user(user["id"])
+            if deleted_job_ids is None:
                 raise HTTPException(status_code=404, detail="Account not found.")
+            for job_id in deleted_job_ids:
+                for temporary_file in UPLOAD_DIR.glob(f"{job_id}.*"):
+                    temporary_file.unlink(missing_ok=True)
             for job_id, job in list(request.app.state.jobs.items()):
                 if job.owner_id == user["id"]:
                     request.app.state.jobs.pop(job_id, None)

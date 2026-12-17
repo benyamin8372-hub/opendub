@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile, status, Response
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile, status, Response, Query
 from pydantic import BaseModel
 
 from opendub_server.auth import AuthStore, RateLimiter
@@ -361,6 +361,34 @@ def create_app() -> FastAPI:
             request.app.state.jobs[job_id] = job
             queue.put_nowait(job_id)
             return serialize_job(job)
+
+
+    @app.get("/v1/jobs")
+    async def list_jobs(
+        request: Request,
+        limit: int = Query(default=20, ge=1, le=50),
+        before_created_at: float | None = None,
+        before_id: str | None = None,
+    ):
+        user, _ = _authenticated_user(request)
+        if (before_created_at is None) != (before_id is None):
+            raise HTTPException(
+                status_code=422,
+                detail="Both before_created_at and before_id are required for pagination.",
+            )
+        items = request.app.state.job_store.list_for_owner(
+            user["id"],
+            limit=limit,
+            before_created_at=before_created_at,
+            before_id=before_id,
+        )
+        next_cursor = None
+        if len(items) == limit and items:
+            next_cursor = {
+                "before_created_at": items[-1]["created_at"],
+                "before_id": items[-1]["id"],
+            }
+        return {"items": items, "next_cursor": next_cursor}
 
     @app.get("/v1/jobs/{job_id}", response_model=JobResponse)
     async def get_job(request: Request, job_id: str):

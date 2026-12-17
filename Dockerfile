@@ -15,9 +15,9 @@ WORKDIR /app
 
 COPY apps/server/requirements.txt ./requirements.txt
 RUN apt-get update \
-    && apt-get install --no-install-recommends -y git \
+    && apt-get install --no-install-recommends -y git build-essential \
     && pip install --no-cache-dir -r requirements.txt \
-    && apt-get purge -y --auto-remove git \
+    && apt-get purge -y --auto-remove git build-essential \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --chown=opendub:opendub apps/server/opendub_server ./opendub_server

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile, status, Response, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from opendub_server.auth import AuthStore, RateLimiter
 from opendub_server.job_store import JobStore
@@ -72,7 +72,7 @@ class Credentials(BaseModel):
 
 
 class AccountDeletionRequest(BaseModel):
-    password: str
+    password: str = Field(min_length=1, max_length=128)
 
 
 def serialize_job(job: Job) -> JobResponse:
@@ -329,7 +329,7 @@ def create_app() -> FastAPI:
             if deleted_job_ids is None:
                 raise HTTPException(status_code=404, detail="Account not found.")
             for job_id in deleted_job_ids:
-                for temporary_file in UPLOAD_DIR.glob(f"{job_id}.*"):
+                for temporary_file in UPLOAD_DIR.glob(f"{job_id}*"):
                     temporary_file.unlink(missing_ok=True)
             for job_id, job in list(request.app.state.jobs.items()):
                 if job.owner_id == user["id"]:

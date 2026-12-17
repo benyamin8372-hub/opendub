@@ -14,6 +14,7 @@ from fastapi import FastAPI, File, HTTPException, Request, UploadFile, status, R
 from pydantic import BaseModel
 
 from opendub_server.auth import AuthStore, RateLimiter
+from opendub_server.job_store import JobStore
 from opendub_server.transcription import transcribe_audio
 from opendub_server.translation import translate_transcript
 from opendub_server.subtitles import render_subtitles
@@ -29,6 +30,7 @@ AUTH_RATE_WINDOW_SECONDS = max(60, int(os.getenv("OPENDUB_AUTH_RATE_WINDOW_SECON
 UPLOAD_DIR = Path(os.getenv("OPENDUB_UPLOAD_DIR", "/tmp/opendub/uploads"))
 DATABASE_PATH = Path(os.getenv("OPENDUB_DATABASE_PATH", "/tmp/opendub/data/opendub.sqlite3"))
 STALE_UPLOAD_TTL_SECONDS = max(3600, int(os.getenv("OPENDUB_STALE_UPLOAD_TTL_SECONDS", "86400")))
+JOB_RETENTION_SECONDS = max(3600, int(os.getenv("OPENDUB_JOB_RETENTION_SECONDS", "86400")))
 USERNAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_.-]{2,31}$")
 ALLOWED_AUDIO_TYPES = {
     "audio/wav", "audio/x-wav", "audio/mpeg", "audio/mp3",
@@ -93,13 +95,16 @@ async def _transcription_worker(app: FastAPI) -> None:
             queue.task_done()
             continue
         job.status = "processing"
+        app.state.job_store.update(job.id, "processing")
         app.state.processing_jobs += 1
         try:
             job.transcript = await asyncio.to_thread(process_audio, job.audio_path)
             job.status = "completed"
+            app.state.job_store.update(job.id, "completed", transcript=job.transcript)
         except Exception:
             job.status = "failed"
             job.error = "Audio processing failed. Please retry the job."
+            app.state.job_store.update(job.id, "failed", error=job.error)
         finally:
             Path(job.audio_path).unlink(missing_ok=True)
             app.state.processing_jobs -= 1
@@ -156,6 +161,8 @@ async def lifespan(app: FastAPI):
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
     _remove_stale_uploads(UPLOAD_DIR)
+    app.state.job_store.cleanup_expired()
+    app.state.job_store.recover_interrupted()
     app.state.worker_tasks = [
         asyncio.create_task(_transcription_worker(app))
         for _ in range(MAX_CONCURRENT_JOBS)
@@ -182,6 +189,7 @@ def create_app() -> FastAPI:
     app.state.submit_lock = asyncio.Lock()
     app.state.processing_jobs = 0
     app.state.auth_store = AuthStore(DATABASE_PATH)
+    app.state.job_store = JobStore(DATABASE_PATH, JOB_RETENTION_SECONDS)
     app.state.rate_limiter = RateLimiter()
 
     @app.get("/health")
@@ -281,11 +289,7 @@ def create_app() -> FastAPI:
             queue = request.app.state.queue
             if queue.full():
                 raise HTTPException(status_code=429, detail="OpenDub queue is full; try again later")
-            active_for_user = sum(
-                1
-                for item in request.app.state.jobs.values()
-                if item.owner_id == user["id"] and item.status in {"queued", "processing"}
-            )
+            active_for_user = request.app.state.job_store.count_active(user["id"])
             if active_for_user >= MAX_ACTIVE_JOBS_PER_USER:
                 raise HTTPException(
                     status_code=429,
@@ -319,6 +323,7 @@ def create_app() -> FastAPI:
                 audio_path=str(destination),
                 owner_id=user["id"],
             )
+            request.app.state.job_store.create(job)
             request.app.state.jobs[job_id] = job
             queue.put_nowait(job_id)
             return serialize_job(job)
@@ -326,10 +331,29 @@ def create_app() -> FastAPI:
     @app.get("/v1/jobs/{job_id}", response_model=JobResponse)
     async def get_job(request: Request, job_id: str):
         user, _ = _authenticated_user(request)
-        job = request.app.state.jobs.get(job_id)
-        if job is None or job.owner_id != user["id"]:
+        job = request.app.state.job_store.get(job_id)
+        if job is None or job["owner_id"] != user["id"]:
             raise HTTPException(status_code=404, detail="Job not found")
-        return serialize_job(job)
+        return JobResponse(
+            id=job["id"],
+            filename=job["filename"],
+            size_bytes=job["size_bytes"],
+            status=job["status"],
+            transcript=job["transcript"],
+            error=job["error"],
+        )
+
+    @app.delete("/v1/jobs/{job_id}")
+    async def delete_job(request: Request, job_id: str):
+        user, _ = _authenticated_user(request)
+        job = request.app.state.job_store.get(job_id)
+        if job is None or job["owner_id"] != user["id"]:
+            raise HTTPException(status_code=404, detail="Job not found")
+        if job["status"] in {"queued", "processing"}:
+            raise HTTPException(status_code=409, detail="A running job cannot be deleted")
+        request.app.state.job_store.delete(job_id, user["id"])
+        request.app.state.jobs.pop(job_id, None)
+        return {"status": "deleted", "job_id": job_id}
 
     @app.get("/v1/jobs/{job_id}/subtitles")
     async def download_subtitles(request: Request, job_id: str, format: str = "srt"):
@@ -337,13 +361,13 @@ def create_app() -> FastAPI:
         output_format = format.lower()
         if output_format not in {"srt", "vtt", "txt"}:
             raise HTTPException(status_code=422, detail="Format must be srt, vtt, or txt")
-        job = request.app.state.jobs.get(job_id)
-        if job is None or job.owner_id != user["id"]:
+        job = request.app.state.job_store.get(job_id)
+        if job is None or job["owner_id"] != user["id"]:
             raise HTTPException(status_code=404, detail="Job not found")
-        if job.status != "completed" or not job.transcript:
+        if job["status"] != "completed" or not job["transcript"]:
             raise HTTPException(status_code=409, detail="Job is not completed")
         try:
-            content, media_type = render_subtitles(job.transcript, output_format)
+            content, media_type = render_subtitles(job["transcript"], output_format)
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return Response(

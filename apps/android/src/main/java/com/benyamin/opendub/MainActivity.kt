@@ -253,6 +253,7 @@ private fun OpenDubHome() {
                             accountUsername = ""
                             password = ""
                             jobHistory = emptyList()
+                            historyNextCursor = null
                             subtitleContent = null
                             uploadConsentAccepted = false
                             pendingDeleteJob = null
@@ -354,6 +355,48 @@ private fun OpenDubHome() {
                             ) {
                                 Text("حذف از سابقه")
                             }
+                        }
+                    }
+                    if (historyNextCursor != null) {
+                        Button(
+                            onClick = {
+                                val token = accessToken ?: return@Button
+                                val cursor = historyNextCursor ?: return@Button
+                                val baseUrl = serverUrl.trim().trimEnd('/')
+                                if (!baseUrl.startsWith("https://")) {
+                                    status = "نشانی سرور باید با https:// شروع شود."
+                                    return@Button
+                                }
+                                isAuthenticating = true
+                                status = "در حال بارگذاری پردازش‌های قدیمی‌تر..."
+                                Thread {
+                                    try {
+                                        val page = fetchJobHistoryPage(baseUrl, token, cursor)
+                                        mainHandler.post {
+                                            val knownIds = jobHistory.map { it.id }.toSet()
+                                            jobHistory = jobHistory + page.items.filterNot { it.id in knownIds }
+                                            historyNextCursor = page.nextCursor
+                                            isAuthenticating = false
+                                            status = if (page.items.isEmpty()) {
+                                                "پردازش قدیمی‌تری باقی نمانده است."
+                                            } else {
+                                                "سابقهٔ قدیمی‌تر بارگذاری شد."
+                                            }
+                                        }
+                                    } catch (error: Exception) {
+                                        mainHandler.post {
+                                            isAuthenticating = false
+                                            status = "بارگذاری سابقه ناموفق بود: ${error.message ?: "خطای ناشناخته"}"
+                                        }
+                                    }
+                                }.start()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp),
+                            enabled = !isProcessing && !isAuthenticating
+                        ) {
+                            Text(if (isAuthenticating) "در حال بارگذاری..." else "بارگذاری سوابق قدیمی‌تر")
                         }
                     }
                 }
@@ -472,6 +515,7 @@ private fun OpenDubHome() {
                                         accessToken = null
                                         accountUsername = ""
                                         jobHistory = emptyList()
+                                        historyNextCursor = null
                                         subtitleContent = null
                                         uploadConsentAccepted = false
                                         pendingDeleteJob = null
@@ -560,6 +604,7 @@ private fun OpenDubHome() {
                                             accountUsername = ""
                                             password = ""
                                             jobHistory = emptyList()
+                                            historyNextCursor = null
                                             subtitleContent = null
                                             uploadConsentAccepted = false
                                             pendingDeleteJob = null

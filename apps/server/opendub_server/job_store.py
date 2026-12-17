@@ -186,7 +186,7 @@ class JobStore:
         now = time.time()
         with self._connect() as connection:
             rows = connection.execute(
-                "SELECT id FROM jobs WHERE expires_at <= ?",
+                "SELECT id FROM jobs WHERE expires_at <= ? AND status IN ('completed', 'failed')",
                 (now,),
             ).fetchall()
             expired_ids = [row["id"] for row in rows]

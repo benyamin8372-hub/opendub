@@ -178,6 +178,16 @@ class AuthStore:
                 return None
         return {"id": row["id"], "username": row["username"]}
 
+
+    def delete_user(self, user_id: str) -> bool:
+        """Delete a user and cascade-delete all of their sessions and jobs."""
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "DELETE FROM users WHERE id = ?",
+                (user_id,),
+            )
+            return cursor.rowcount == 1
+
     def revoke_session(self, token: str) -> None:
         with self._connect() as connection:
             connection.execute(

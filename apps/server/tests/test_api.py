@@ -1,37 +1,56 @@
+import time
+
 from fastapi.testclient import TestClient
 
-from opendub_server.main import create_app
+from opendub_server import main
 
 
 def test_health_and_capacity():
-    with TestClient(create_app()) as client:
+    with TestClient(main.create_app()) as client:
         assert client.get("/health").json()["status"] == "ok"
         capacity = client.get("/v1/capacity").json()
         assert capacity["max_concurrent_jobs"] == 5
         assert capacity["queued_jobs"] == 0
 
 
-def test_audio_upload_creates_queued_job(tmp_path, monkeypatch):
-    monkeypatch.setattr("opendub_server.main.UPLOAD_DIR", tmp_path)
-    with TestClient(create_app()) as client:
+def test_audio_upload_is_transcribed(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "UPLOAD_DIR", tmp_path)
+    monkeypatch.setattr(
+        main,
+        "transcribe_audio",
+        lambda path: {
+            "language": "en",
+            "language_probability": 0.98,
+            "duration": 1.0,
+            "segments": [{"start": 0.0, "end": 1.0, "text": "Test sentence."}],
+            "text": "Test sentence.",
+        },
+    )
+    with TestClient(main.create_app()) as client:
         response = client.post(
             "/v1/jobs",
             files={"audio": ("sample.wav", b"sample audio bytes", "audio/wav")},
         )
         assert response.status_code == 202
-        job = response.json()
-        assert job["status"] == "queued"
-        assert job["filename"] == "sample.wav"
-        assert job["size_bytes"] == len(b"sample audio bytes")
-        assert (tmp_path / f'{job["id"]}.wav').exists()
+        job_id = response.json()["id"]
 
-        status_response = client.get(f'/v1/jobs/{job["id"]}')
-        assert status_response.status_code == 200
-        assert status_response.json()["id"] == job["id"]
+        deadline = time.time() + 3
+        result = None
+        while time.time() < deadline:
+            result = client.get(f"/v1/jobs/{job_id}").json()
+            if result["status"] in {"completed", "failed"}:
+                break
+            time.sleep(0.02)
+
+        assert result["status"] == "completed"
+        assert result["filename"] == "sample.wav"
+        assert result["size_bytes"] == len(b"sample audio bytes")
+        assert result["transcript"]["text"] == "Test sentence."
+        assert not (tmp_path / f"{job_id}.wav").exists()
 
 
 def test_rejects_non_audio_upload():
-    with TestClient(create_app()) as client:
+    with TestClient(main.create_app()) as client:
         response = client.post(
             "/v1/jobs",
             files={"audio": ("notes.txt", b"not audio", "text/plain")},
@@ -40,9 +59,10 @@ def test_rejects_non_audio_upload():
 
 
 def test_rejects_upload_when_queue_is_full(tmp_path, monkeypatch):
-    monkeypatch.setattr("opendub_server.main.UPLOAD_DIR", tmp_path)
-    monkeypatch.setattr("opendub_server.main.QUEUE_LIMIT", 1)
-    with TestClient(create_app()) as client:
+    monkeypatch.setattr(main, "UPLOAD_DIR", tmp_path)
+    monkeypatch.setattr(main, "QUEUE_LIMIT", 1)
+    monkeypatch.setattr(main, "MAX_CONCURRENT_JOBS", 0)
+    with TestClient(main.create_app()) as client:
         first = client.post(
             "/v1/jobs",
             files={"audio": ("first.wav", b"audio", "audio/wav")},

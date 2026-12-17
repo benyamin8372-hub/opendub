@@ -8,10 +8,12 @@ FastAPI service for online OpenDub processing.
 - Capacity endpoint: `GET /v1/capacity`
 - Audio intake: `POST /v1/jobs` (multipart field: `audio`)
 - Job status and transcript: `GET /v1/jobs/{job_id}`
+- Subtitle download: `GET /v1/jobs/{job_id}/subtitles?format=srt|vtt|txt`
 - Background processing workers (5 by default) with a bounded waiting queue (20 by default).
 - English speech recognition using faster-whisper.
 - English-to-Persian translation using the open model `quickmt/quickmt-en-fa`.
 - Translation is performed per recognized segment and retains each segment's original timestamps.
+- Completed jobs can export Persian subtitles as SRT, WebVTT, or plain TXT. The download endpoint returns HTTP 409 until processing is complete.
 - Upload limit: 250 MiB by default.
 
 The first use downloads and caches both model assets on the server. No third-party translation inference API is used. The model repository identifies the model as CC-BY-4.0; retain required attribution when distributing or operating it.

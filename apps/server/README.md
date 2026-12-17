@@ -49,3 +49,20 @@ Do not expose this prototype publicly yet. Authentication, per-user authorizatio
 ## Translation model attribution
 
 Model: `quickmt/quickmt-en-fa`, by the QuickMT project. License: CC-BY-4.0. Model card: https://huggingface.co/quickmt/quickmt-en-fa
+
+
+## Container deployment baseline
+
+A non-root Docker image and a loopback-only Compose configuration are provided at the repository root.
+
+```bash
+docker compose -f compose.yaml config
+docker compose -f compose.yaml up --build -d
+docker compose -f compose.yaml logs -f opendub-server
+```
+
+The Compose service binds to `127.0.0.1:8000`, uses a persistent volume for downloaded model files, keeps temporary uploads under the container's temporary filesystem, runs as a non-root user, drops Linux capabilities, and uses a read-only root filesystem. The default container profile intentionally limits the worker count to one and queue depth to five; adjust only after measuring memory and throughput on the actual host.
+
+The first processing request may be slow because model files are downloaded and cached. Ensure the host has sufficient disk space and outbound access to the model repository. The model cache volume persists across container recreation.
+
+**This is not a public deployment recipe.** The API currently has no authentication or per-user job ownership. Keep the port bound to loopback and do not expose it through a public reverse proxy or firewall until authentication, authorization, rate limiting, quotas, durable job storage, and operational monitoring are implemented. HTTPS must terminate at a properly configured reverse proxy or managed ingress. The five-job target has not been benchmarked and is not guaranteed by this configuration.

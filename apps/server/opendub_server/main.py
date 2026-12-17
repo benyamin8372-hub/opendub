@@ -8,10 +8,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile, status
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile, status, Response
 from pydantic import BaseModel
 
 from opendub_server.transcription import transcribe_audio
+from opendub_server.translation import translate_transcript
+from opendub_server.subtitles import render_subtitles
 
 MAX_CONCURRENT_JOBS = max(1, int(os.getenv("OPENDUB_MAX_CONCURRENT_JOBS", "5")))
 QUEUE_LIMIT = max(1, int(os.getenv("OPENDUB_QUEUE_LIMIT", "20")))
@@ -55,6 +57,12 @@ def serialize_job(job: Job) -> JobResponse:
     )
 
 
+def process_audio(audio_path: str) -> dict:
+    """Run speech recognition, then translate each segment to Persian."""
+    transcript = transcribe_audio(audio_path)
+    return translate_transcript(transcript)
+
+
 async def transcription_worker(app: FastAPI) -> None:
     queue = app.state.queue
     while True:
@@ -66,12 +74,11 @@ async def transcription_worker(app: FastAPI) -> None:
         job.status = "processing"
         app.state.processing_jobs += 1
         try:
-            job.transcript = await asyncio.to_thread(transcribe_audio, job.audio_path)
+            job.transcript = await asyncio.to_thread(process_audio, job.audio_path)
             job.status = "completed"
         except Exception:
-            # Keep internal exception details out of the public API response.
             job.status = "failed"
-            job.error = "Speech recognition failed. Please retry the job."
+            job.error = "Audio processing failed. Please retry the job."
         finally:
             Path(job.audio_path).unlink(missing_ok=True)
             app.state.processing_jobs -= 1
@@ -98,8 +105,8 @@ async def lifespan(app: FastAPI):
 def create_app() -> FastAPI:
     app = FastAPI(
         title="OpenDub API",
-        version="0.2.0",
-        description="Online audio transcription API powered by faster-whisper.",
+        version="0.3.0",
+        description="Online English speech recognition and Persian translation API.",
         lifespan=lifespan,
     )
     app.state.jobs = {}
@@ -169,6 +176,28 @@ def create_app() -> FastAPI:
         if job is None:
             raise HTTPException(status_code=404, detail="Job not found")
         return serialize_job(job)
+
+    @app.get("/v1/jobs/{job_id}/subtitles")
+    async def download_subtitles(request: Request, job_id: str, format: str = "srt"):
+        output_format = format.lower()
+        if output_format not in {"srt", "vtt", "txt"}:
+            raise HTTPException(status_code=422, detail="Format must be srt, vtt, or txt")
+        job = request.app.state.jobs.get(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Job not found")
+        if job.status != "completed" or not job.transcript:
+            raise HTTPException(status_code=409, detail="Job is not completed")
+        try:
+            content, media_type = render_subtitles(job.transcript, output_format)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return Response(
+            content=content,
+            media_type=media_type,
+            headers={
+                "Content-Disposition": f'attachment; filename="opendub-{job_id}.{output_format}"'
+            },
+        )
 
     return app
 

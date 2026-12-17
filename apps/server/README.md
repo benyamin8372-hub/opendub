@@ -8,11 +8,15 @@ FastAPI service for online OpenDub processing.
 - Capacity endpoint: `GET /v1/capacity`
 - Audio intake: `POST /v1/jobs` (multipart field: `audio`)
 - Job status and transcript: `GET /v1/jobs/{job_id}`
-- Background faster-whisper workers (5 by default) with a bounded waiting queue (20 by default).
+- Subtitle download: `GET /v1/jobs/{job_id}/subtitles?format=srt|vtt|txt`
+- Background processing workers (5 by default) with a bounded waiting queue (20 by default).
+- English speech recognition using faster-whisper.
+- English-to-Persian translation using the open model `quickmt/quickmt-en-fa`.
+- Translation is performed per recognized segment and retains each segment's original timestamps.
+- Completed jobs can export Persian subtitles as SRT, WebVTT, or plain TXT. The download endpoint returns HTTP 409 until processing is complete.
 - Upload limit: 250 MiB by default.
-- Completed jobs return detected language, transcript text, and timestamped segments.
 
-The first transcription request loads the configured Whisper model. Model files are downloaded by faster-whisper when needed and cached on the server. Translation and subtitle export are not included yet.
+The first use downloads and caches both model assets on the server. No third-party translation inference API is used. The model repository identifies the model as CC-BY-4.0; retain required attribution when distributing or operating it.
 
 ## Run locally
 
@@ -30,12 +34,18 @@ uvicorn opendub_server.main:app --host 127.0.0.1 --port 8000
 - `OPENDUB_QUEUE_LIMIT` (default: `20`)
 - `OPENDUB_MAX_UPLOAD_BYTES` (default: `262144000`)
 - `OPENDUB_UPLOAD_DIR` (default: `/tmp/opendub/uploads`)
-- `OPENDUB_WHISPER_MODEL` (default: `small`; options include tiny, base, small, medium, large-v3)
+- `OPENDUB_WHISPER_MODEL` (default: `small`)
 - `OPENDUB_WHISPER_DEVICE` (default: `cpu`)
 - `OPENDUB_WHISPER_COMPUTE_TYPE` (default: `int8`)
+- `OPENDUB_TRANSLATION_MODEL` (default: `quickmt/quickmt-en-fa`)
+- `OPENDUB_TRANSLATION_DEVICE` (default: `cpu`)
 
-A five-worker configuration is a software concurrency ceiling, not a guarantee that a small server can process five model jobs efficiently. Benchmark the chosen CPU/RAM/GPU before setting production concurrency.
+A five-worker configuration is a software concurrency ceiling, not a guarantee that a small server can process five jobs efficiently. The speech and translation models consume significant memory; benchmark the selected server and consider limiting model execution separately from queued jobs before public deployment.
 
 ## Security and deployment status
 
-Do not expose this prototype publicly yet. Authentication, per-user authorization, rate limiting, durable job storage, encrypted deployment, resource quotas, and cleanup policies for job metadata must be added before public deployment. Uploaded audio is deleted after its transcription finishes or fails. Jobs and results currently live only in process memory and are lost on restart.
+Do not expose this prototype publicly yet. Authentication, per-user authorization, rate limiting, durable job storage, encrypted deployment, resource quotas, model warm-up, and cleanup policies for job metadata must be added before public deployment. Uploaded audio is deleted after processing finishes or fails. Jobs and results currently live only in process memory and are lost on restart.
+
+## Translation model attribution
+
+Model: `quickmt/quickmt-en-fa`, by the QuickMT project. License: CC-BY-4.0. Model card: https://huggingface.co/quickmt/quickmt-en-fa

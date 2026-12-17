@@ -1,15 +1,16 @@
 import time
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
 from opendub_server import main
 
 
-def test_uploaded_audio_is_transcribed_and_returned(tmp_path, monkeypatch):
+def test_uploaded_audio_is_transcribed_and_translated(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "UPLOAD_DIR", tmp_path)
 
     def fake_transcribe(path):
-        assert path.exists()
+        assert Path(path).exists()
         return {
             "language": "en",
             "language_probability": 0.99,
@@ -21,7 +22,19 @@ def test_uploaded_audio_is_transcribed_and_returned(tmp_path, monkeypatch):
             "text": "Hello there. Welcome to OpenDub.",
         }
 
+    def fake_translate(transcript):
+        return {
+            **transcript,
+            "translated_text": "سلام. به OpenDub خوش آمدید.",
+            "translated_segments": [
+                {"start": 0.0, "end": 1.2, "text": "سلام."},
+                {"start": 1.2, "end": 2.5, "text": "به OpenDub خوش آمدید."},
+            ],
+            "target_language": "fa",
+        }
+
     monkeypatch.setattr(main, "transcribe_audio", fake_transcribe)
+    monkeypatch.setattr(main, "translate_transcript", fake_translate)
     with TestClient(main.create_app()) as client:
         response = client.post(
             "/v1/jobs",
@@ -41,4 +54,6 @@ def test_uploaded_audio_is_transcribed_and_returned(tmp_path, monkeypatch):
         assert result["status"] == "completed"
         assert result["transcript"]["language"] == "en"
         assert result["transcript"]["text"] == "Hello there. Welcome to OpenDub."
+        assert result["transcript"]["translated_text"] == "سلام. به OpenDub خوش آمدید."
         assert len(result["transcript"]["segments"]) == 2
+        assert len(result["transcript"]["translated_segments"]) == 2

@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -46,6 +48,13 @@ import java.net.URL
 import java.nio.charset.StandardCharsets
 import java.util.UUID
 
+private data class JobHistoryItem(
+    val id: String,
+    val filename: String,
+    val status: String,
+    val createdAt: Double
+)
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -69,6 +78,8 @@ private fun OpenDubHome() {
     var isProcessing by remember { mutableStateOf(false) }
     var isAuthenticating by remember { mutableStateOf(false) }
     var subtitleContent by remember { mutableStateOf<String?>(null) }
+    var outputFormat by remember { mutableStateOf("srt") }
+    var jobHistory by remember { mutableStateOf<List<JobHistoryItem>>(emptyList()) }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var registerMode by remember { mutableStateOf(false) }
@@ -95,7 +106,7 @@ private fun OpenDubHome() {
     }
 
     val saveSubtitle = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/x-subrip")
+        contract = ActivityResultContracts.CreateDocument("text/plain")
     ) { uri ->
         if (uri != null && subtitleContent != null) {
             try {

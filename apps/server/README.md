@@ -17,8 +17,9 @@ Development-stage privacy and usage documents are in `docs/PRIVACY.md` and `docs
 - `POST /v1/auth/login` — authenticate and issue a new bearer session.
 - `GET /v1/auth/me` — identify the current account.
 - `POST /v1/auth/logout` — revoke the current session.
+- `DELETE /v1/auth/account` — permanently delete the authenticated account, all sessions, and all stored jobs/results. Requires the current password and is rejected while the account has queued/processing jobs.
 
-Registration accepts usernames of 3-32 characters (`a-z`, `0-9`, dot, dash, underscore) and passwords of 10-128 characters. The service does not collect email addresses or phone numbers in this milestone. Account recovery and email verification are not implemented.
+Registration accepts usernames of 3-32 characters (`a-z`, `0-9`, dot, dash, underscore) and passwords of 10-128 characters. The service does not collect email addresses or phone numbers in this milestone. Account recovery and email verification are not implemented. Account deletion is self-service and requires re-entering the current password; deletion is blocked until active jobs finish.
 
 Example registration:
 
@@ -66,6 +67,7 @@ The first use downloads and caches model assets on the server. No third-party tr
 - Passwords are stored as salted scrypt hashes; plaintext passwords are not stored.
 - Session tokens are random, high-entropy bearer tokens. Only SHA-256 token digests are stored in SQLite.
 - User records, sessions, job metadata, and completed transcripts persist in SQLite across restarts when the configured database path is on a persistent volume.
+- Users can permanently delete their own account and all associated sessions/jobs after confirming their current password; accounts with active jobs cannot be deleted until processing finishes.
 - Completed job records expire after 24 hours by default and can be deleted by their owner.
 - Job operations enforce owner identity; unknown and foreign-owned jobs both return 404.
 - Registration and login are rate-limited by client IP.
@@ -84,7 +86,7 @@ This is still a development milestone, not a public-production release.
 - SQLite data includes translated transcripts and is not encrypted by the application. Protect the host disk/volume with storage encryption, backups access controls, and file permissions. Do not mount the data volume on an untrusted host.
 - The Android registration/login and encrypted token-storage implementation is in draft PR #15, stacked on the authentication backend; it must be integrated and tested against a deployed HTTPS server.
 - HTTPS must be configured at a trusted reverse proxy or managed ingress before internet exposure. Do not expose the current loopback-bound Compose port directly.
-- Email verification, account recovery, account deletion, admin moderation, distributed rate limiting, durable queue recovery, request-body timeouts, monitoring, backups, and server-side quotas by storage/compute remain future work.
+- Email verification, account recovery, admin moderation, distributed rate limiting, durable queue recovery, request-body timeouts, monitoring, backups, and server-side quotas by storage/compute remain future work.
 - The five-worker setting is a software concurrency ceiling, not a throughput guarantee. Model execution consumes significant RAM; benchmark the actual CPU/RAM/GPU and media sizes before enabling concurrency above one.
 - The model weights are downloaded on first use; ensure outbound connectivity and sufficient persistent disk space.
 

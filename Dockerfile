@@ -8,7 +8,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 RUN groupadd --system opendub \
     && useradd --system --gid opendub --home-dir /home/opendub opendub \
-    && mkdir -p /var/cache/opendub /tmp/opendub/uploads \
+    && mkdir -p /var/cache/opendub /tmp/opendub/uploads /home/opendub \
     && chown -R opendub:opendub /var/cache/opendub /tmp/opendub /home/opendub
 
 WORKDIR /app

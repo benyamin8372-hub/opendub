@@ -1,0 +1,20 @@
+{
+  "name": "@opendub/models",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/asr.js",
+  "types": "./dist/asr.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/asr.d.ts",
+      "import": "./dist/asr.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "zod": "^3.24.2"
+  }
+}

@@ -27,3 +27,22 @@ The default is `base` on CPU with `int8` compute.
 The JSON output contains the source language, duration, model name, and
 segments with start/end times in seconds. This command does not yet translate
 the transcript or fetch media from URLs.
+
+Translate a timestamped English transcript into Persian SRT:
+
+```bash
+opendub translate ./video.en.json --model <your-local-model-name>
+opendub translate ./video.en.json --model <your-local-model-name> --endpoint http://127.0.0.1:1234/v1
+```
+
+The translation command defaults to a local OpenAI-compatible endpoint at
+`http://127.0.0.1:1234/v1`. Start a local model server first and choose its
+loaded model name with `--model`. No API key is needed for a local endpoint.
+For a remote compatible endpoint, pass `--endpoint` and set
+`OPENDUB_TRANSLATION_API_KEY` in the environment. The API key is never
+accepted as a command-line argument.
+
+The translator requests one Persian text per input segment and preserves the
+original timestamps exactly. The default output is `video.en.fa.srt`.
+Translation quality depends on the selected model; OpenDub does not bundle
+or download translation model weights.

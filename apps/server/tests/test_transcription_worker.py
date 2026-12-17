@@ -22,6 +22,7 @@ def test_uploaded_audio_is_transcribed_and_translated(tmp_path, monkeypatch):
         }
 
     def fake_translate(transcript):
+        assert not list(tmp_path.glob("*.wav"))
         return {
             **transcript,
             "translated_text": "سلام. به OpenDub خوش آمدید.",
@@ -35,8 +36,14 @@ def test_uploaded_audio_is_transcribed_and_translated(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "transcribe_audio", fake_transcribe)
     monkeypatch.setattr(main, "translate_transcript", fake_translate)
     with TestClient(main.create_app()) as client:
+        registered = client.post(
+            "/v1/auth/register",
+            json={"username": "worker_test", "password": "a-very-strong-test-password"},
+        )
+        headers = {"Authorization": f"Bearer {registered.json()['access_token']}"}
         response = client.post(
             "/v1/jobs",
+            headers=headers,
             files={"audio": ("sample.wav", b"sample audio bytes", "audio/wav")},
         )
         assert response.status_code == 202
@@ -45,7 +52,7 @@ def test_uploaded_audio_is_transcribed_and_translated(tmp_path, monkeypatch):
         deadline = time.time() + 3
         result = None
         while time.time() < deadline:
-            result = client.get(f"/v1/jobs/{job_id}").json()
+            result = client.get(f"/v1/jobs/{job_id}", headers=headers).json()
             if result["status"] in {"completed", "failed"}:
                 break
             time.sleep(0.02)

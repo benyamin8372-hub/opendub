@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
+import time
 import uuid
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
@@ -11,6 +13,7 @@ from typing import Annotated
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile, status, Response
 from pydantic import BaseModel
 
+from opendub_server.auth import AuthStore, RateLimiter
 from opendub_server.transcription import transcribe_audio
 from opendub_server.translation import translate_transcript
 from opendub_server.subtitles import render_subtitles
@@ -18,7 +21,15 @@ from opendub_server.subtitles import render_subtitles
 MAX_CONCURRENT_JOBS = max(1, int(os.getenv("OPENDUB_MAX_CONCURRENT_JOBS", "5")))
 QUEUE_LIMIT = max(1, int(os.getenv("OPENDUB_QUEUE_LIMIT", "20")))
 MAX_UPLOAD_BYTES = int(os.getenv("OPENDUB_MAX_UPLOAD_BYTES", str(250 * 1024 * 1024)))
+MAX_ACTIVE_JOBS_PER_USER = max(1, int(os.getenv("OPENDUB_MAX_ACTIVE_JOBS_PER_USER", "2")))
+JOB_SUBMISSIONS_PER_HOUR = max(1, int(os.getenv("OPENDUB_JOB_SUBMISSIONS_PER_HOUR", "8")))
+AUTH_REGISTER_LIMIT = max(1, int(os.getenv("OPENDUB_AUTH_REGISTER_LIMIT", "5")))
+AUTH_LOGIN_LIMIT = max(1, int(os.getenv("OPENDUB_AUTH_LOGIN_LIMIT", "10")))
+AUTH_RATE_WINDOW_SECONDS = max(60, int(os.getenv("OPENDUB_AUTH_RATE_WINDOW_SECONDS", "3600")))
 UPLOAD_DIR = Path(os.getenv("OPENDUB_UPLOAD_DIR", "/tmp/opendub/uploads"))
+DATABASE_PATH = Path(os.getenv("OPENDUB_DATABASE_PATH", "/tmp/opendub/data/opendub.sqlite3"))
+STALE_UPLOAD_TTL_SECONDS = max(3600, int(os.getenv("OPENDUB_STALE_UPLOAD_TTL_SECONDS", "86400")))
+USERNAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_.-]{2,31}$")
 ALLOWED_AUDIO_TYPES = {
     "audio/wav", "audio/x-wav", "audio/mpeg", "audio/mp3",
     "audio/mp4", "audio/x-m4a", "audio/aac", "audio/ogg",
@@ -32,6 +43,7 @@ class Job:
     filename: str
     size_bytes: int
     audio_path: str
+    owner_id: str = ""
     status: str = "queued"
     transcript: dict | None = None
     error: str | None = None
@@ -46,6 +58,11 @@ class JobResponse(BaseModel):
     error: str | None = None
 
 
+class Credentials(BaseModel):
+    username: str
+    password: str
+
+
 def serialize_job(job: Job) -> JobResponse:
     return JobResponse(
         id=job.id,
@@ -58,12 +75,16 @@ def serialize_job(job: Job) -> JobResponse:
 
 
 def process_audio(audio_path: str) -> dict:
-    """Run speech recognition, then translate each segment to Persian."""
-    transcript = transcribe_audio(Path(audio_path))
+    """Transcribe first, delete the source audio, then translate the transcript."""
+    try:
+        transcript = transcribe_audio(Path(audio_path))
+    finally:
+        # Translation needs only text and timestamps, not the uploaded audio.
+        Path(audio_path).unlink(missing_ok=True)
     return translate_transcript(transcript)
 
 
-async def transcription_worker(app: FastAPI) -> None:
+async def _transcription_worker(app: FastAPI) -> None:
     queue = app.state.queue
     while True:
         job_id = await queue.get()
@@ -85,11 +106,58 @@ async def transcription_worker(app: FastAPI) -> None:
             queue.task_done()
 
 
+def _client_ip(request: Request) -> str:
+    # Do not trust X-Forwarded-For unless a trusted proxy middleware is configured.
+    return request.client.host if request.client else "unknown"
+
+
+def _enforce_limit(request: Request, key: str, limit: int, window: int) -> None:
+    if not request.app.state.rate_limiter.allow(key, limit, window):
+        raise HTTPException(
+            status_code=429,
+            detail="Too many requests. Please retry later.",
+            headers={"Retry-After": str(window)},
+        )
+
+
+def _authenticated_user(request: Request) -> tuple[dict, str]:
+    authorization = request.headers.get("Authorization", "")
+    scheme, separator, token = authorization.partition(" ")
+    if not separator or scheme.lower() != "bearer" or not token.strip():
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    token = token.strip()
+    identity = request.app.state.auth_store.authenticate(token)
+    if identity is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or expired session",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return identity, token
+
+
+def _remove_stale_uploads(upload_dir: Path) -> None:
+    now = time.time()
+    for path in upload_dir.iterdir():
+        try:
+            if path.is_file() and now - path.stat().st_mtime > STALE_UPLOAD_TTL_SECONDS:
+                path.unlink(missing_ok=True)
+        except OSError:
+            # A concurrent cleanup or filesystem issue must not prevent startup.
+            continue
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    _remove_stale_uploads(UPLOAD_DIR)
     app.state.worker_tasks = [
-        asyncio.create_task(transcription_worker(app))
+        asyncio.create_task(_transcription_worker(app))
         for _ in range(MAX_CONCURRENT_JOBS)
     ]
     try:
@@ -105,14 +173,16 @@ async def lifespan(app: FastAPI):
 def create_app() -> FastAPI:
     app = FastAPI(
         title="OpenDub API",
-        version="0.3.0",
-        description="Online English speech recognition and Persian translation API.",
+        version="0.4.0",
+        description="Authenticated online English speech recognition and Persian translation API.",
         lifespan=lifespan,
     )
     app.state.jobs = {}
     app.state.queue = asyncio.Queue(maxsize=QUEUE_LIMIT)
     app.state.submit_lock = asyncio.Lock()
     app.state.processing_jobs = 0
+    app.state.auth_store = AuthStore(DATABASE_PATH)
+    app.state.rate_limiter = RateLimiter()
 
     @app.get("/health")
     async def health():
@@ -127,11 +197,83 @@ def create_app() -> FastAPI:
             "processing_jobs": request.app.state.processing_jobs,
         }
 
+    @app.post("/v1/auth/register", status_code=status.HTTP_201_CREATED)
+    async def register(request: Request, credentials: Credentials):
+        _enforce_limit(
+            request,
+            f"register:{_client_ip(request)}",
+            AUTH_REGISTER_LIMIT,
+            AUTH_RATE_WINDOW_SECONDS,
+        )
+        username = credentials.username.strip().lower()
+        if not USERNAME_PATTERN.fullmatch(username):
+            raise HTTPException(
+                status_code=422,
+                detail="Username must be 3-32 characters: letters, numbers, dot, dash, or underscore.",
+            )
+        if len(credentials.password) < 10 or len(credentials.password) > 128:
+            raise HTTPException(status_code=422, detail="Password must be 10-128 characters.")
+        try:
+            user = request.app.state.auth_store.create_user(username, credentials.password)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        token, expires_in = request.app.state.auth_store.issue_session(user["id"])
+        return {
+            "user_id": user["id"],
+            "username": user["username"],
+            "access_token": token,
+            "token_type": "bearer",
+            "expires_in": expires_in,
+        }
+
+    @app.post("/v1/auth/login")
+    async def login(request: Request, credentials: Credentials):
+        _enforce_limit(
+            request,
+            f"login:{_client_ip(request)}",
+            AUTH_LOGIN_LIMIT,
+            AUTH_RATE_WINDOW_SECONDS,
+        )
+        if not credentials.username or len(credentials.password) > 128:
+            raise HTTPException(status_code=401, detail="Invalid username or password.")
+        user = request.app.state.auth_store.verify_credentials(
+            credentials.username,
+            credentials.password,
+        )
+        if user is None:
+            raise HTTPException(status_code=401, detail="Invalid username or password.")
+        token, expires_in = request.app.state.auth_store.issue_session(user["id"])
+        return {
+            "user_id": user["id"],
+            "username": user["username"],
+            "access_token": token,
+            "token_type": "bearer",
+            "expires_in": expires_in,
+        }
+
+    @app.get("/v1/auth/me")
+    async def auth_me(request: Request):
+        user, _ = _authenticated_user(request)
+        return {"user_id": user["id"], "username": user["username"]}
+
+    @app.post("/v1/auth/logout")
+    async def logout(request: Request):
+        _, token = _authenticated_user(request)
+        request.app.state.auth_store.revoke_session(token)
+        return {"status": "logged_out"}
+
     @app.post("/v1/jobs", response_model=JobResponse, status_code=status.HTTP_202_ACCEPTED)
     async def submit_job(
         request: Request,
         audio: Annotated[UploadFile, File(description="Audio extracted from the source video")],
     ):
+        user, _ = _authenticated_user(request)
+        _enforce_limit(
+            request,
+            f"jobs:{user['id']}",
+            JOB_SUBMISSIONS_PER_HOUR,
+            3600,
+        )
         if audio.content_type not in ALLOWED_AUDIO_TYPES:
             raise HTTPException(status_code=415, detail="Unsupported audio content type")
 
@@ -139,6 +281,16 @@ def create_app() -> FastAPI:
             queue = request.app.state.queue
             if queue.full():
                 raise HTTPException(status_code=429, detail="OpenDub queue is full; try again later")
+            active_for_user = sum(
+                1
+                for item in request.app.state.jobs.values()
+                if item.owner_id == user["id"] and item.status in {"queued", "processing"}
+            )
+            if active_for_user >= MAX_ACTIVE_JOBS_PER_USER:
+                raise HTTPException(
+                    status_code=429,
+                    detail="You have reached the active job limit. Wait for a job to finish.",
+                )
 
             job_id = str(uuid.uuid4())
             safe_suffix = Path(audio.filename or "audio.bin").suffix[:12]
@@ -165,6 +317,7 @@ def create_app() -> FastAPI:
                 filename=Path(audio.filename or "audio").name,
                 size_bytes=size,
                 audio_path=str(destination),
+                owner_id=user["id"],
             )
             request.app.state.jobs[job_id] = job
             queue.put_nowait(job_id)
@@ -172,18 +325,20 @@ def create_app() -> FastAPI:
 
     @app.get("/v1/jobs/{job_id}", response_model=JobResponse)
     async def get_job(request: Request, job_id: str):
+        user, _ = _authenticated_user(request)
         job = request.app.state.jobs.get(job_id)
-        if job is None:
+        if job is None or job.owner_id != user["id"]:
             raise HTTPException(status_code=404, detail="Job not found")
         return serialize_job(job)
 
     @app.get("/v1/jobs/{job_id}/subtitles")
     async def download_subtitles(request: Request, job_id: str, format: str = "srt"):
+        user, _ = _authenticated_user(request)
         output_format = format.lower()
         if output_format not in {"srt", "vtt", "txt"}:
             raise HTTPException(status_code=422, detail="Format must be srt, vtt, or txt")
         job = request.app.state.jobs.get(job_id)
-        if job is None:
+        if job is None or job.owner_id != user["id"]:
             raise HTTPException(status_code=404, detail="Job not found")
         if job.status != "completed" or not job.transcript:
             raise HTTPException(status_code=409, detail="Job is not completed")

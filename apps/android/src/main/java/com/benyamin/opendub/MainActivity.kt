@@ -50,12 +50,7 @@ import java.net.URL
 import java.nio.charset.StandardCharsets
 import java.util.UUID
 
-private data class JobHistoryItem(
-    val id: String,
-    val filename: String,
-    val status: String,
-    val createdAt: Double
-)
+private typealias JobHistoryItem = JobHistoryRecord
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -82,6 +77,7 @@ private fun OpenDubHome() {
     var subtitleContent by remember { mutableStateOf<String?>(null) }
     var outputFormat by remember { mutableStateOf("srt") }
     var jobHistory by remember { mutableStateOf<List<JobHistoryItem>>(emptyList()) }
+    var historyNextCursor by remember { mutableStateOf<Pair<Double, String>?>(null) }
     var uploadConsentAccepted by remember { mutableStateOf(false) }
     var pendingDeleteJob by remember { mutableStateOf<JobHistoryItem?>(null) }
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
@@ -258,6 +254,7 @@ private fun OpenDubHome() {
                             accountUsername = ""
                             password = ""
                             jobHistory = emptyList()
+                            historyNextCursor = null
                             subtitleContent = null
                             uploadConsentAccepted = false
                             pendingDeleteJob = null
@@ -299,9 +296,10 @@ private fun OpenDubHome() {
                             status = "در حال دریافت سابقه پردازش‌ها..."
                             Thread {
                                 try {
-                                    val items = fetchJobHistory(baseUrl, token)
+                                    val page = fetchJobHistoryPage(baseUrl, token)
                                     mainHandler.post {
-                                        jobHistory = items
+                                        jobHistory = page.items
+                                        historyNextCursor = page.nextCursor
                                         isAuthenticating = false
                                         status = "سابقه پردازش‌ها به‌روزرسانی شد."
                                     }
@@ -358,6 +356,48 @@ private fun OpenDubHome() {
                             ) {
                                 Text("حذف از سابقه")
                             }
+                        }
+                    }
+                    if (historyNextCursor != null) {
+                        Button(
+                            onClick = {
+                                val token = accessToken ?: return@Button
+                                val cursor = historyNextCursor ?: return@Button
+                                val baseUrl = serverUrl.trim().trimEnd('/')
+                                if (!baseUrl.startsWith("https://")) {
+                                    status = "نشانی سرور باید با https:// شروع شود."
+                                    return@Button
+                                }
+                                isAuthenticating = true
+                                status = "در حال بارگذاری پردازش‌های قدیمی‌تر..."
+                                Thread {
+                                    try {
+                                        val page = fetchJobHistoryPage(baseUrl, token, cursor)
+                                        mainHandler.post {
+                                            val knownIds = jobHistory.map { it.id }.toSet()
+                                            jobHistory = jobHistory + page.items.filterNot { it.id in knownIds }
+                                            historyNextCursor = page.nextCursor
+                                            isAuthenticating = false
+                                            status = if (page.items.isEmpty()) {
+                                                "پردازش قدیمی‌تری باقی نمانده است."
+                                            } else {
+                                                "سابقهٔ قدیمی‌تر بارگذاری شد."
+                                            }
+                                        }
+                                    } catch (error: Exception) {
+                                        mainHandler.post {
+                                            isAuthenticating = false
+                                            status = "بارگذاری سابقه ناموفق بود: ${error.message ?: "خطای ناشناخته"}"
+                                        }
+                                    }
+                                }.start()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp),
+                            enabled = !isProcessing && !isAuthenticating
+                        ) {
+                            Text(if (isAuthenticating) "در حال بارگذاری..." else "بارگذاری سوابق قدیمی‌تر")
                         }
                     }
                 }
@@ -476,6 +516,7 @@ private fun OpenDubHome() {
                                         accessToken = null
                                         accountUsername = ""
                                         jobHistory = emptyList()
+                                        historyNextCursor = null
                                         subtitleContent = null
                                         uploadConsentAccepted = false
                                         pendingDeleteJob = null
@@ -564,6 +605,7 @@ private fun OpenDubHome() {
                                             accountUsername = ""
                                             password = ""
                                             jobHistory = emptyList()
+                                            historyNextCursor = null
                                             subtitleContent = null
                                             uploadConsentAccepted = false
                                             pendingDeleteJob = null
@@ -614,9 +656,10 @@ private fun OpenDubHome() {
                                     Thread {
                                         try {
                                             deleteRemoteJob(baseUrl, item.id, token)
-                                            val updated = fetchJobHistory(baseUrl, token)
+                                            val updated = fetchJobHistoryPage(baseUrl, token)
                                             mainHandler.post {
-                                                jobHistory = updated
+                                                jobHistory = updated.items
+                                                historyNextCursor = updated.nextCursor
                                                 isAuthenticating = false
                                                 status = "نتیجه از سابقه حذف شد."
                                             }
@@ -889,32 +932,6 @@ private fun deleteRemoteJob(baseUrl: String, jobId: String, accessToken: String)
     }
 }
 
-private fun fetchJobHistory(baseUrl: String, accessToken: String): List<JobHistoryItem> {
-    val connection = (URL("$baseUrl/v1/jobs?limit=20").openConnection() as HttpURLConnection).apply {
-        requestMethod = "GET"
-        connectTimeout = 15_000
-        readTimeout = 30_000
-        setRequestProperty("Authorization", "Bearer $accessToken")
-    }
-    try {
-        val code = connection.responseCode
-        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-        val body = stream?.bufferedReader()?.use(BufferedReader::readText).orEmpty()
-        if (code !in 200..299) error("HTTP $code: $body")
-        val items = JSONObject(body).getJSONArray("items")
-        return (0 until items.length()).map { index ->
-            val item = items.getJSONObject(index)
-            JobHistoryItem(
-                id = item.getString("id"),
-                filename = item.getString("filename"),
-                status = item.getString("status"),
-                createdAt = item.optDouble("created_at", 0.0)
-            )
-        }
-    } finally {
-        connection.disconnect()
-    }
-}
 
 private fun queryDisplayName(context: Context, uri: Uri): String? {
     return context.contentResolver.query(

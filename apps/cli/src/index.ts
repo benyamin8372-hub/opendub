@@ -109,10 +109,10 @@ async function translateCommand(args: readonly string[]): Promise<void> {
       ? {}
       : { apiKey: process.env.OPENDUB_TRANSLATION_API_KEY })
   });
-  process.stdout.write(`Translating ${segments.length} segment(s) into Persian...\\n`);
+  process.stdout.write(`Translating ${segments.length} segment(s) into Persian...\n`);
   const translated = await translator.translate(segments);
   await writeFile(outputPath, renderSubtitle(translated, "srt"), "utf8");
-  process.stdout.write(`Persian SRT saved to ${outputPath}\\n`);
+  process.stdout.write(`Persian SRT saved to ${outputPath}\n`);
 }
 
 async function main(args: readonly string[]): Promise<void> {
@@ -122,7 +122,8 @@ async function main(args: readonly string[]): Promise<void> {
     return;
   }
   if (command === "render") return renderCommand(args);
-  if (command === "transcribe") return transcribeCommand(args);\n  if (command === "translate") return translateCommand(args);
+  if (command === "transcribe") return transcribeCommand(args);
+  if (command === "translate") return translateCommand(args);
   usage();
   throw new Error(`Unknown command: ${command}`);
 }

@@ -77,6 +77,7 @@ private fun OpenDubHome() {
     var subtitleContent by remember { mutableStateOf<String?>(null) }
     var outputFormat by remember { mutableStateOf("srt") }
     var jobHistory by remember { mutableStateOf<List<JobHistoryItem>>(emptyList()) }
+    var historyNextCursor by remember { mutableStateOf<Pair<Double, String>?>(null) }
     var uploadConsentAccepted by remember { mutableStateOf(false) }
     var pendingDeleteJob by remember { mutableStateOf<JobHistoryItem?>(null) }
     var showDeleteAccountDialog by remember { mutableStateOf(false) }

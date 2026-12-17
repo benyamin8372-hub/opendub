@@ -39,11 +39,12 @@ Treat the access token like a password. Do not write it to logs, source control,
 ### Processing endpoints
 
 - `POST /v1/jobs` — upload audio (multipart field: `audio`).
+- `GET /v1/jobs?limit=20` — list the caller's recent jobs (1-50 per page; cursor-based pagination).
 - `GET /v1/jobs/{job_id}` — read job status and transcript.
 - `GET /v1/jobs/{job_id}/subtitles?format=srt|vtt|txt` — download translated subtitles.
 - `DELETE /v1/jobs/{job_id}` — delete a completed or failed job belonging to the caller.
 
-Job submission, status, transcript, and subtitle endpoints require authentication. Every job is associated with its submitting account. A different account receives HTTP 404 when requesting that job, so job IDs cannot be used to discover another user's content. Completed transcripts and job metadata are stored in SQLite and expire after 24 hours by default. A user can delete a completed or failed job earlier with the DELETE endpoint.
+Job history, submission, status, transcript, and subtitle endpoints require authentication. The history endpoint returns metadata only, not transcript bodies; each page is limited to 50 jobs and scoped to the current account. Every job is associated with its submitting account. A different account receives HTTP 404 when requesting that job, so job IDs cannot be used to discover another user's content. Completed transcripts and job metadata are stored in SQLite and expire after 24 hours by default. A user can delete a completed or failed job earlier with the DELETE endpoint.
 
 ## Processing pipeline
 

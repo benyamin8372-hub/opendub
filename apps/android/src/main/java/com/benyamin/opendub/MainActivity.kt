@@ -50,12 +50,7 @@ import java.net.URL
 import java.nio.charset.StandardCharsets
 import java.util.UUID
 
-private data class JobHistoryItem(
-    val id: String,
-    val filename: String,
-    val status: String,
-    val createdAt: Double
-)
+private typealias JobHistoryItem = JobHistoryRecord
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -299,9 +294,10 @@ private fun OpenDubHome() {
                             status = "در حال دریافت سابقه پردازش‌ها..."
                             Thread {
                                 try {
-                                    val items = fetchJobHistory(baseUrl, token)
+                                    val page = fetchJobHistoryPage(baseUrl, token)
                                     mainHandler.post {
-                                        jobHistory = items
+                                        jobHistory = page.items
+                                        historyNextCursor = page.nextCursor
                                         isAuthenticating = false
                                         status = "سابقه پردازش‌ها به‌روزرسانی شد."
                                     }
@@ -614,9 +610,10 @@ private fun OpenDubHome() {
                                     Thread {
                                         try {
                                             deleteRemoteJob(baseUrl, item.id, token)
-                                            val updated = fetchJobHistory(baseUrl, token)
+                                            val updated = fetchJobHistoryPage(baseUrl, token)
                                             mainHandler.post {
-                                                jobHistory = updated
+                                                jobHistory = updated.items
+                                                historyNextCursor = updated.nextCursor
                                                 isAuthenticating = false
                                                 status = "نتیجه از سابقه حذف شد."
                                             }
@@ -889,32 +886,6 @@ private fun deleteRemoteJob(baseUrl: String, jobId: String, accessToken: String)
     }
 }
 
-private fun fetchJobHistory(baseUrl: String, accessToken: String): List<JobHistoryItem> {
-    val connection = (URL("$baseUrl/v1/jobs?limit=20").openConnection() as HttpURLConnection).apply {
-        requestMethod = "GET"
-        connectTimeout = 15_000
-        readTimeout = 30_000
-        setRequestProperty("Authorization", "Bearer $accessToken")
-    }
-    try {
-        val code = connection.responseCode
-        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-        val body = stream?.bufferedReader()?.use(BufferedReader::readText).orEmpty()
-        if (code !in 200..299) error("HTTP $code: $body")
-        val items = JSONObject(body).getJSONArray("items")
-        return (0 until items.length()).map { index ->
-            val item = items.getJSONObject(index)
-            JobHistoryItem(
-                id = item.getString("id"),
-                filename = item.getString("filename"),
-                status = item.getString("status"),
-                createdAt = item.optDouble("created_at", 0.0)
-            )
-        }
-    } finally {
-        connection.disconnect()
-    }
-}
 
 private fun queryDisplayName(context: Context, uri: Uri): String? {
     return context.contentResolver.query(

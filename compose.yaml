@@ -7,13 +7,18 @@ services:
     restart: unless-stopped
     init: true
     ports:
-      # Loopback only; do not expose publicly before authentication is implemented.
+      # Loopback only. Public access still requires TLS termination and deployment hardening.
       - "127.0.0.1:8000:8000"
     environment:
       OPENDUB_MAX_CONCURRENT_JOBS: "1"
       OPENDUB_QUEUE_LIMIT: "5"
       OPENDUB_MAX_UPLOAD_BYTES: "262144000"
+      OPENDUB_MAX_ACTIVE_JOBS_PER_USER: "2"
+      OPENDUB_JOB_SUBMISSIONS_PER_HOUR: "8"
+      OPENDUB_AUTH_REGISTER_LIMIT: "5"
+      OPENDUB_AUTH_LOGIN_LIMIT: "10"
       OPENDUB_UPLOAD_DIR: /tmp/opendub/uploads
+      OPENDUB_DATABASE_PATH: /var/lib/opendub/opendub.sqlite3
       OPENDUB_WHISPER_MODEL: small
       OPENDUB_WHISPER_DEVICE: cpu
       OPENDUB_WHISPER_COMPUTE_TYPE: int8
@@ -22,6 +27,7 @@ services:
       HF_HOME: /var/cache/opendub/huggingface
     volumes:
       - opendub-model-cache:/var/cache/opendub
+      - opendub-data:/var/lib/opendub
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=512m,mode=1777
@@ -39,3 +45,4 @@ services:
 
 volumes:
   opendub-model-cache:
+  opendub-data:

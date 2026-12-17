@@ -55,7 +55,7 @@ export class OpenAICompatibleTranslator implements SegmentTranslator {
         headers.Authorization = `Bearer ${this.options.apiKey}`;
       }
       const response = await fetch(
-        `${this.options.endpoint.replace(/\\/+$/, "")}/chat/completions`,
+        `${this.options.endpoint.replace(/\/+$/, "")}/chat/completions`,
         {
           method: "POST",
           headers,

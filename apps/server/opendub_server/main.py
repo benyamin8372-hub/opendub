@@ -357,7 +357,14 @@ def create_app() -> FastAPI:
                 audio_path=str(destination),
                 owner_id=user["id"],
             )
-            request.app.state.job_store.create(job)
+            try:
+                request.app.state.job_store.create(job)
+            except Exception as exc:
+                destination.unlink(missing_ok=True)
+                raise HTTPException(
+                    status_code=503,
+                    detail="Could not store the job metadata. Please retry.",
+                ) from exc
             request.app.state.jobs[job_id] = job
             queue.put_nowait(job_id)
             return serialize_job(job)

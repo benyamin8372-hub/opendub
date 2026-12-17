@@ -157,18 +157,18 @@ private fun OpenDubHome() {
                                 val audioFile = extractAudio(context, uri)
                                 mainHandler.post { status = "صدا استخراج شد؛ در حال ارسال به سرور..." }
                                 val jobId = try { uploadAudio(baseUrl, audioFile) } finally { audioFile.delete() }
-                                runOnUiThread { status = "فایل ارسال شد؛ در انتظار پردازش و ترجمه..." }
+                                mainHandler.post { status = "فایل ارسال شد؛ در انتظار پردازش و ترجمه..." }
                                 waitForCompletion(baseUrl, jobId) { message ->
-                                    runOnUiThread { status = message }
+                                    mainHandler.post { status = message }
                                 }
                                 val srt = downloadSubtitle(baseUrl, jobId)
-                                runOnUiThread {
+                                mainHandler.post {
                                     subtitleContent = srt
                                     isProcessing = false
                                     status = "زیرنویس فارسی آماده است. برای ذخیره روی دکمه زیر بزنید."
                                 }
                             } catch (error: Exception) {
-                                runOnUiThread {
+                                mainHandler.post {
                                     isProcessing = false
                                     status = "پردازش ناموفق بود: ${error.message ?: "خطای ناشناخته"}"
                                 }

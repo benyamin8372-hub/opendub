@@ -4,7 +4,7 @@
   "packageManager": "pnpm@9.15.0",
   "engines": { "node": ">=20" },
   "scripts": {
-    "build": "pnpm --filter @opendub/core build && pnpm --filter @opendub/cli build",
+    "build": "pnpm --filter @opendub/core build && pnpm --filter @opendub/models build && pnpm --filter @opendub/cli build",
     "test": "vitest run",
     "test:watch": "vitest"
   },

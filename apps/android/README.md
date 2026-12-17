@@ -38,7 +38,8 @@ Enter the deployed server base URL in the app, for example `https://opendub.exam
 ## Important limitations
 
 - This remains an integration prototype, not a production-ready public release.
-- Account recovery and email verification are not implemented by the current server.
+- Account deletion is available from the app's account section, requires the current password, and is blocked while processing jobs remain active. Deletion removes the account's server sessions and stored results.
+- Password recovery and email verification are not implemented by the current server.
 - The UI displays textual processing states, not a precise percentage.
 - Processing duration depends on audio length and server hardware.
 - The backend currently keeps job queue, job metadata, and transcripts in process memory; server restarts lose active jobs and completed results.

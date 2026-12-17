@@ -21,7 +21,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -81,6 +83,7 @@ private fun OpenDubHome() {
     var outputFormat by remember { mutableStateOf("srt") }
     var jobHistory by remember { mutableStateOf<List<JobHistoryItem>>(emptyList()) }
     var uploadConsentAccepted by remember { mutableStateOf(false) }
+    var pendingDeleteJob by remember { mutableStateOf<JobHistoryItem?>(null) }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var registerMode by remember { mutableStateOf(false) }
@@ -331,7 +334,15 @@ private fun OpenDubHome() {
                         ) {
                             Text("${item.filename} — ${item.status}")
                         }
-                    }
+                        if (item.status == "completed" || item.status == "failed") {
+                            Button(
+                                onClick = { pendingDeleteJob = item },
+                                modifier = Modifier.padding(top = 2.dp),
+                                enabled = !isProcessing && !isAuthenticating
+                            ) {
+                                Text("حذف از سابقه")
+                            }
+                        }
                 }
 
                 Button(
@@ -479,6 +490,51 @@ private fun OpenDubHome() {
                     text = status,
                     modifier = Modifier.padding(top = 20.dp),
                     style = MaterialTheme.typography.bodyMedium
+                )
+            }
+            pendingDeleteJob?.let { item ->
+                AlertDialog(
+                    onDismissRequest = { pendingDeleteJob = null },
+                    title = { Text("حذف نتیجهٔ پردازش؟") },
+                    text = {
+                        Text("زیرنویس و فرادادهٔ این پردازش برای همیشه از سابقهٔ حساب حذف می‌شود.")
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                val token = accessToken
+                                val baseUrl = serverUrl.trim().trimEnd('/')
+                                pendingDeleteJob = null
+                                if (token != null && baseUrl.startsWith("https://")) {
+                                    isAuthenticating = true
+                                    status = "در حال حذف نتیجه..."
+                                    Thread {
+                                        try {
+                                            deleteRemoteJob(baseUrl, item.id, token)
+                                            val updated = fetchJobHistory(baseUrl, token)
+                                            mainHandler.post {
+                                                jobHistory = updated
+                                                isAuthenticating = false
+                                                status = "نتیجه از سابقه حذف شد."
+                                            }
+                                        } catch (error: Exception) {
+                                            mainHandler.post {
+                                                isAuthenticating = false
+                                                status = "حذف نتیجه ناموفق بود: ${error.message ?: "خطای ناشناخته"}"
+                                            }
+                                        }
+                                    }.start()
+                                }
+                            }
+                        ) {
+                            Text("حذف")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { pendingDeleteJob = null }) {
+                            Text("انصراف")
+                        }
+                    }
                 )
             }
         }
@@ -673,6 +729,24 @@ private fun downloadSubtitle(
             error("HTTP $code: $body")
         }
         return connection.inputStream.bufferedReader(Charsets.UTF_8).use(BufferedReader::readText)
+    } finally {
+        connection.disconnect()
+    }
+}
+
+private fun deleteRemoteJob(baseUrl: String, jobId: String, accessToken: String) {
+    val connection = (URL("$baseUrl/v1/jobs/$jobId").openConnection() as HttpURLConnection).apply {
+        requestMethod = "DELETE"
+        connectTimeout = 15_000
+        readTimeout = 30_000
+        setRequestProperty("Authorization", "Bearer $accessToken")
+    }
+    try {
+        val code = connection.responseCode
+        if (code !in 200..299) {
+            val body = connection.errorStream?.bufferedReader()?.use(BufferedReader::readText).orEmpty()
+            error("HTTP $code: $body")
+        }
     } finally {
         connection.disconnect()
     }

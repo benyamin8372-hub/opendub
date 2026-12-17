@@ -262,6 +262,69 @@ private fun OpenDubHome() {
                     ) {
                         Text("خروج از حساب")
                     }
+                    Button(
+                        onClick = {
+                            val token = accessToken ?: return@Button
+                            val baseUrl = serverUrl.trim().trimEnd('/')
+                            if (!baseUrl.startsWith("https://")) {
+                                status = "نشانی سرور باید با https:// شروع شود."
+                                return@Button
+                            }
+                            isAuthenticating = true
+                            status = "در حال دریافت سابقه پردازش‌ها..."
+                            Thread {
+                                try {
+                                    val items = fetchJobHistory(baseUrl, token)
+                                    mainHandler.post {
+                                        jobHistory = items
+                                        isAuthenticating = false
+                                        status = "سابقه پردازش‌ها به‌روزرسانی شد."
+                                    }
+                                } catch (error: Exception) {
+                                    mainHandler.post {
+                                        isAuthenticating = false
+                                        status = "دریافت سابقه ناموفق بود: ${error.message ?: "خطای ناشناخته"}"
+                                    }
+                                }
+                            }.start()
+                        },
+                        modifier = Modifier.padding(top = 8.dp),
+                        enabled = !isProcessing && !isAuthenticating
+                    ) {
+                        Text("به‌روزرسانی سابقه پردازش")
+                    }
+                    jobHistory.forEach { item ->
+                        Button(
+                            onClick = {
+                                val token = accessToken ?: return@Button
+                                val baseUrl = serverUrl.trim().trimEnd('/')
+                                isProcessing = true
+                                status = "در حال دریافت زیرنویس قبلی..."
+                                Thread {
+                                    try {
+                                        val content = downloadSubtitle(baseUrl, item.id, token, outputFormat)
+                                        mainHandler.post {
+                                            selectedVideoName = item.filename
+                                            subtitleContent = content
+                                            isProcessing = false
+                                            status = "زیرنویس پردازش قبلی آماده ذخیره است."
+                                        }
+                                    } catch (error: Exception) {
+                                        mainHandler.post {
+                                            isProcessing = false
+                                            status = "دریافت زیرنویس ناموفق بود: ${error.message ?: "خطای ناشناخته"}"
+                                        }
+                                    }
+                                }.start()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            enabled = !isProcessing && !isAuthenticating && item.status == "completed"
+                        ) {
+                            Text("${item.filename} — ${item.status}")
+                        }
+                    }
                 }
 
                 Button(

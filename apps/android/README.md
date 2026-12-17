@@ -13,11 +13,19 @@ This is an initial UI/build scaffold only. It does not yet select or process med
 - Model files will be downloaded separately from the APK and then used offline.
 - The existing TypeScript CLI and subtitle core remain in the repository.
 
-## Build
+## Build locally
 
-Open the repository root in a compatible Android Studio release and sync the Gradle project. The Android module path is apps/android.
+Open the repository root in a compatible Android Studio release and sync the Gradle project. The Android module path is `apps/android`.
 
-The Gradle wrapper properties are included. If wrapper scripts are not present in your checkout, generate them from a compatible Gradle installation or Android Studio.
+The repository currently includes Gradle wrapper properties but not the wrapper scripts/JAR. Until those are added, use a local Gradle 9.6.0 installation and run:
+
+```bash
+gradle :apps:android:assembleDebug
+```
+
+## CI build
+
+The GitHub Actions workflow at `.github/workflows/android-apk.yml` builds the debug APK on pushes to `feat/android-native-foundation` and on manual workflow dispatch. Successful builds upload an artifact named `opendub-debug-apk` (retained for 14 days).
 
 ## Compatibility
 

@@ -401,7 +401,12 @@ private fun OpenDubHome() {
                             status = "نشانی سرور باید با https:// شروع شود."
                             return@Button
                         }
+                        if (!uploadConsentAccepted) {
+                            status = "برای ارسال فایل، ابتدا توضیح پردازش و نگهداری داده را تأیید کنید."
+                            return@Button
+                        }
                         isProcessing = true
+                        uploadConsentAccepted = false
                         subtitleContent = null
                         status = "در حال استخراج صدای ویدئو..."
                         val chosenFormat = outputFormat
@@ -454,7 +459,8 @@ private fun OpenDubHome() {
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 16.dp),
-                    enabled = selectedUri != null && accessToken != null && !isProcessing && !isAuthenticating
+                    enabled = selectedUri != null && accessToken != null &&
+                        uploadConsentAccepted && !isProcessing && !isAuthenticating
                 ) {
                     Text(if (isProcessing) "در حال پردازش..." else "شروع پردازش")
                 }

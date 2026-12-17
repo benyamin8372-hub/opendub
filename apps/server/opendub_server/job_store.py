@@ -94,14 +94,17 @@ class JobStore:
                 SET status = ?,
                     transcript_json = COALESCE(?, transcript_json),
                     error = ?,
-                    updated_at = ?
+                    updated_at = ?,
+                    expires_at = CASE
+                        WHEN ? IN ('completed', 'failed') THEN ?
+                        ELSE expires_at
+                    END
                 WHERE id = ?
                 """,
-                (status, serialized, error, now, job_id),
+                (status, serialized, error, now, status, now + self.retention_seconds, job_id),
             )
 
     def get(self, job_id: str) -> dict | None:
-        self.cleanup_expired()
         with self._connect() as connection:
             row = connection.execute(
                 """
@@ -119,7 +122,6 @@ class JobStore:
         return result
 
     def count_active(self, owner_id: str) -> int:
-        self.cleanup_expired()
         with self._connect() as connection:
             row = connection.execute(
                 """
@@ -154,11 +156,16 @@ class JobStore:
             )
             return cursor.rowcount == 1
 
-    def cleanup_expired(self) -> int:
+    def cleanup_expired(self) -> list[str]:
         now = time.time()
         with self._connect() as connection:
-            cursor = connection.execute(
-                "DELETE FROM jobs WHERE expires_at <= ?",
+            rows = connection.execute(
+                "SELECT id FROM jobs WHERE expires_at <= ?",
                 (now,),
+            ).fetchall()
+            expired_ids = [row["id"] for row in rows]
+            connection.executemany(
+                "DELETE FROM jobs WHERE id = ?",
+                [(job_id,) for job_id in expired_ids],
             )
-            return cursor.rowcount
+            return expired_ids

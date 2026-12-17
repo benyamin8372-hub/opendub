@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import os
 import re
 import time
@@ -31,6 +32,10 @@ UPLOAD_DIR = Path(os.getenv("OPENDUB_UPLOAD_DIR", "/tmp/opendub/uploads"))
 DATABASE_PATH = Path(os.getenv("OPENDUB_DATABASE_PATH", "/tmp/opendub/data/opendub.sqlite3"))
 STALE_UPLOAD_TTL_SECONDS = max(3600, int(os.getenv("OPENDUB_STALE_UPLOAD_TTL_SECONDS", "86400")))
 JOB_RETENTION_SECONDS = max(3600, int(os.getenv("OPENDUB_JOB_RETENTION_SECONDS", "86400")))
+JOB_CLEANUP_INTERVAL_SECONDS = max(60, int(os.getenv("OPENDUB_JOB_CLEANUP_INTERVAL_SECONDS", "600")))
+TRUSTED_PROXY_IPS = {
+    ip.strip() for ip in os.getenv("OPENDUB_TRUSTED_PROXIES", "").split(",") if ip.strip()
+}
 USERNAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_.-]{2,31}$")
 ALLOWED_AUDIO_TYPES = {
     "audio/wav", "audio/x-wav", "audio/mpeg", "audio/mp3",
@@ -112,8 +117,31 @@ async def _transcription_worker(app: FastAPI) -> None:
 
 
 def _client_ip(request: Request) -> str:
-    # Do not trust X-Forwarded-For unless a trusted proxy middleware is configured.
-    return request.client.host if request.client else "unknown"
+    peer = request.client.host if request.client else "unknown"
+    try:
+        peer_ip = str(ipaddress.ip_address(peer))
+    except ValueError:
+        return peer
+
+    # Forwarded headers are only consulted when the immediate peer is explicitly trusted.
+    if peer_ip not in TRUSTED_PROXY_IPS:
+        return peer_ip
+
+    forwarded = request.headers.get("X-Forwarded-For", "")
+    for candidate in reversed([part.strip() for part in forwarded.split(",") if part.strip()]):
+        try:
+            candidate_ip = str(ipaddress.ip_address(candidate))
+        except ValueError:
+            continue
+        if candidate_ip not in TRUSTED_PROXY_IPS:
+            return candidate_ip
+    return peer_ip
+
+
+async def _job_retention_worker(app: FastAPI) -> None:
+    while True:
+        await asyncio.to_thread(app.state.job_store.cleanup_expired)
+        await asyncio.sleep(JOB_CLEANUP_INTERVAL_SECONDS)
 
 
 def _enforce_limit(request: Request, key: str, limit: int, window: int) -> None:
@@ -163,6 +191,7 @@ async def lifespan(app: FastAPI):
     _remove_stale_uploads(UPLOAD_DIR)
     app.state.job_store.cleanup_expired()
     app.state.job_store.recover_interrupted()
+    app.state.retention_task = asyncio.create_task(_job_retention_worker(app))
     app.state.worker_tasks = [
         asyncio.create_task(_transcription_worker(app))
         for _ in range(MAX_CONCURRENT_JOBS)
@@ -170,6 +199,9 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        app.state.retention_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await app.state.retention_task
         for task in app.state.worker_tasks:
             task.cancel()
         for task in app.state.worker_tasks:

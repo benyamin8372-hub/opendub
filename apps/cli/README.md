@@ -46,3 +46,22 @@ The translator requests one Persian text per input segment and preserves the
 original timestamps exactly. The default output is `video.en.fa.srt`.
 Translation quality depends on the selected model; OpenDub does not bundle
 or download translation model weights.
+
+Run the complete local English-to-Persian subtitle pipeline with one command:
+
+```bash
+opendub dub ./video.mp4 --translation-model <your-local-model-name>
+opendub dub ./video.mp4 --translation-model <your-local-model-name> --asr-model small --out ./video.fa.srt
+```
+
+The `dub` command runs the existing `transcribe` and `translate` command
+implementations in sequence. It stores the intermediate English transcript in
+a temporary directory and removes it when the pipeline finishes, including
+when a step fails. The default ASR model is `base`; the translation model
+name is required because it depends on the model loaded by your local
+OpenAI-compatible server. Use `--endpoint` to select another server URL.
+The default final filename is `video.fa.srt`.
+
+All prerequisites and offline caveats described above still apply: FFmpeg,
+the faster-whisper Python environment and cached ASR model, plus a running
+translation server with a suitable English-to-Persian model.

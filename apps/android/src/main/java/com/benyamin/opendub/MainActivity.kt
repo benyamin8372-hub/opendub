@@ -230,11 +230,21 @@ private fun OpenDubHome() {
                     )
                     Button(
                         onClick = {
+                            val oldToken = accessToken
                             tokenStore.clear()
                             accessToken = null
                             accountUsername = ""
                             password = ""
                             status = "از حساب خارج شدید."
+                            if (oldToken != null) {
+                                Thread {
+                                    try {
+                                        revokeSession(serverUrl.trim().trimEnd('/'), oldToken)
+                                    } catch (_: Exception) {
+                                        // Local credentials are already deleted; server expiry remains the fallback.
+                                    }
+                                }.start()
+                            }
                         },
                         modifier = Modifier.padding(top = 8.dp),
                         enabled = !isProcessing
@@ -359,6 +369,21 @@ private fun authenticateUser(
         if (code !in 200..299) error("HTTP $code: $body")
         val response = JSONObject(body)
         return response.getString("access_token") to response.getString("username")
+    } finally {
+        connection.disconnect()
+    }
+}
+
+private fun revokeSession(baseUrl: String, accessToken: String) {
+    if (!baseUrl.startsWith("https://")) return
+    val connection = (URL("$baseUrl/v1/auth/logout").openConnection() as HttpURLConnection).apply {
+        requestMethod = "POST"
+        connectTimeout = 10_000
+        readTimeout = 10_000
+        setRequestProperty("Authorization", "Bearer $accessToken")
+    }
+    try {
+        connection.responseCode
     } finally {
         connection.disconnect()
     }

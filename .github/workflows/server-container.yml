@@ -1,0 +1,32 @@
+name: Server container checks
+
+on:
+  pull_request:
+    paths:
+      - "Dockerfile"
+      - "compose.yaml"
+      - ".dockerignore"
+      - "apps/server/**"
+      - ".github/workflows/server-container.yml"
+  push:
+    branches:
+      - feat/server-container-deployment
+    paths:
+      - "Dockerfile"
+      - "compose.yaml"
+      - ".dockerignore"
+      - "apps/server/**"
+      - ".github/workflows/server-container.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Compose configuration
+        run: docker compose -f compose.yaml config --quiet
+      - name: Build server image
+        run: docker build --tag opendub-server:ci .

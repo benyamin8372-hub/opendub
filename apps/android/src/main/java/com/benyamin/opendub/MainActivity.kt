@@ -341,6 +341,33 @@ private fun OpenDubHome() {
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
+                Text(
+                    text = "فرمت زیرنویس خروجی",
+                    modifier = Modifier.padding(top = 18.dp),
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("srt", "vtt", "txt").forEach { format ->
+                        Button(
+                            onClick = {
+                                outputFormat = format
+                                subtitleContent = null
+                            },
+                            modifier = Modifier.weight(1f),
+                            enabled = !isProcessing
+                        ) {
+                            Text(
+                                if (outputFormat == format) "✓ ${format.uppercase()}"
+                                else format.uppercase()
+                            )
+                        }
+                    }
+                }
                 Button(
                     onClick = {
                         val uri = selectedUri ?: return@Button

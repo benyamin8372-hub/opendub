@@ -41,8 +41,9 @@ Treat the access token like a password. Do not write it to logs, source control,
 - `POST /v1/jobs` — upload audio (multipart field: `audio`).
 - `GET /v1/jobs/{job_id}` — read job status and transcript.
 - `GET /v1/jobs/{job_id}/subtitles?format=srt|vtt|txt` — download translated subtitles.
+- `DELETE /v1/jobs/{job_id}` — delete a completed or failed job belonging to the caller.
 
-Job submission, status, transcript, and subtitle endpoints require authentication. Every job is associated with its submitting account. A different account receives HTTP 404 when requesting that job, so job IDs cannot be used to discover another user's content.
+Job submission, status, transcript, and subtitle endpoints require authentication. Every job is associated with its submitting account. A different account receives HTTP 404 when requesting that job, so job IDs cannot be used to discover another user's content. Completed transcripts and job metadata are stored in SQLite and expire after 24 hours by default. A user can delete a completed or failed job earlier with the DELETE endpoint.
 
 ## Processing pipeline
 
@@ -61,23 +62,25 @@ The first use downloads and caches model assets on the server. No third-party tr
 
 - Passwords are stored as salted scrypt hashes; plaintext passwords are not stored.
 - Session tokens are random, high-entropy bearer tokens. Only SHA-256 token digests are stored in SQLite.
-- User records and sessions persist in SQLite across restarts when the configured database path is on a persistent volume.
+- User records, sessions, job metadata, and completed transcripts persist in SQLite across restarts when the configured database path is on a persistent volume.
+- Completed job records expire after 24 hours by default and can be deleted by their owner.
 - Job operations enforce owner identity; unknown and foreign-owned jobs both return 404.
 - Registration and login are rate-limited by client IP.
 - Job submissions are rate-limited per account and capped at two active jobs per account by default.
 - Upload size and queue depth are bounded.
 - The API container runs as a non-root user with a read-only root filesystem, dropped Linux capabilities, and a loopback-only published port in Compose.
 
-The rate limiter is process-local and intended for the current single-worker deployment profile. It is not a distributed limiter. Do not scale multiple API workers or replicas without moving rate limits and job coordination to shared infrastructure.
+The rate limiter is process-local and intended for the current single-worker deployment profile. It is not a distributed limiter. If a reverse proxy is used, set `OPENDUB_TRUSTED_PROXIES` to the exact proxy IP addresses before relying on `X-Forwarded-For`; forwarded headers from untrusted peers are ignored. Do not scale multiple API workers or replicas without moving rate limits and job coordination to shared infrastructure.
 
 ## Important remaining limitations
 
 This is still a development milestone, not a public-production release.
 
-- Job metadata, queue state, and transcripts remain in process memory. Jobs/results are lost if the API restarts. SQLite persistence currently covers accounts and sessions only.
-- The Android client has not yet been updated with account registration/login and secure token storage. Its current job calls will receive HTTP 401 until that client work lands.
+- The waiting queue and in-flight worker state remain in process memory. After a restart, queued/processing jobs are marked failed and must be submitted again; completed transcripts remain available in SQLite until their retention expiry.
+- SQLite data includes translated transcripts and is not encrypted by the application. Protect the host disk/volume with storage encryption, backups access controls, and file permissions. Do not mount the data volume on an untrusted host.
+- The Android registration/login and encrypted token-storage implementation is in draft PR #15, stacked on the authentication backend; it must be integrated and tested against a deployed HTTPS server.
 - HTTPS must be configured at a trusted reverse proxy or managed ingress before internet exposure. Do not expose the current loopback-bound Compose port directly.
-- Email verification, account recovery, account deletion, admin moderation, distributed rate limiting, durable job storage, persistent queue recovery, request-body timeouts, monitoring, backups, and server-side quotas by storage/compute remain future work.
+- Email verification, account recovery, account deletion, admin moderation, distributed rate limiting, durable queue recovery, request-body timeouts, monitoring, backups, and server-side quotas by storage/compute remain future work.
 - The five-worker setting is a software concurrency ceiling, not a throughput guarantee. Model execution consumes significant RAM; benchmark the actual CPU/RAM/GPU and media sizes before enabling concurrency above one.
 - The model weights are downloaded on first use; ensure outbound connectivity and sufficient persistent disk space.
 
@@ -104,6 +107,9 @@ uvicorn opendub_server.main:app --host 127.0.0.1 --port 8000
 - `OPENDUB_UPLOAD_DIR` (default: `/tmp/opendub/uploads`)
 - `OPENDUB_DATABASE_PATH` (default: `/tmp/opendub/data/opendub.sqlite3`)
 - `OPENDUB_STALE_UPLOAD_TTL_SECONDS` (default: `86400`)
+- `OPENDUB_JOB_RETENTION_SECONDS` (default: `86400`; minimum one hour)
+- `OPENDUB_JOB_CLEANUP_INTERVAL_SECONDS` (default: `600`)
+- `OPENDUB_TRUSTED_PROXIES` (comma-separated exact trusted proxy IPs; empty by default)
 - `OPENDUB_WHISPER_MODEL` (default: `small`)
 - `OPENDUB_WHISPER_DEVICE` (default: `cpu`)
 - `OPENDUB_WHISPER_COMPUTE_TYPE` (default: `int8`)
@@ -120,7 +126,7 @@ docker compose -f compose.yaml up --build -d
 docker compose -f compose.yaml logs -f opendub-server
 ```
 
-Compose persists model assets in `opendub-model-cache` and user/session data in `opendub-data`. Temporary uploads stay under the container's temporary filesystem. The default container profile intentionally limits the worker count to one and queue depth to five; adjust only after measuring memory and throughput on the actual host.
+Compose persists model assets in `opendub-model-cache` and user/session/job data in `opendub-data`. Temporary uploads stay under the container's temporary filesystem. The job queue is intentionally not persisted; unfinished jobs are marked failed after restart rather than silently retried without their source audio. The default container profile intentionally limits the worker count to one and queue depth to five; adjust only after measuring memory and throughput on the actual host.
 
 ## Translation model attribution
 

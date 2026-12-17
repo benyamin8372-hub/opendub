@@ -34,10 +34,10 @@ def test_render_txt():
     assert content == "سلام. به OpenDub خوش آمدید.\n"
 
 
-def _register(client):
+def _register(client, username="subtitle_test"):
     response = client.post(
         "/v1/auth/register",
-        json={"username": "subtitle_test", "password": "a-very-strong-test-password"},
+        json={"username": username, "password": "a-very-strong-test-password"},
     )
     assert response.status_code == 201
     return response.json()["user_id"], {
@@ -45,34 +45,38 @@ def _register(client):
     }
 
 
+def _persist_job(client, job_id, owner_id, status, transcript=None):
+    job = main.Job(
+        id=job_id,
+        filename="sample.wav",
+        size_bytes=10,
+        audio_path="/tmp/nonexistent",
+        owner_id=owner_id,
+        status=status,
+        transcript=transcript,
+    )
+    client.app.state.job_store.create(job)
+    client.app.state.job_store.update(job_id, status, transcript=transcript)
+    return job
+
+
 def test_subtitle_download_endpoint_and_pending_state():
     with TestClient(main.create_app()) as client:
         user_id, headers = _register(client)
-        pending = main.Job(
-            id="pending-job",
-            filename="sample.wav",
-            size_bytes=10,
-            audio_path="/tmp/nonexistent",
-            owner_id=user_id,
-            status="processing",
-        )
-        client.app.state.jobs[pending.id] = pending
+        pending = _persist_job(client, "pending-job", user_id, "processing")
         response = client.get(
             f"/v1/jobs/{pending.id}/subtitles?format=srt",
             headers=headers,
         )
         assert response.status_code == 409
 
-        completed = main.Job(
-            id="completed-job",
-            filename="sample.wav",
-            size_bytes=10,
-            audio_path="/tmp/nonexistent",
-            owner_id=user_id,
-            status="completed",
-            transcript=TRANSCRIPT,
+        completed = _persist_job(
+            client,
+            "completed-job",
+            user_id,
+            "completed",
+            TRANSCRIPT,
         )
-        client.app.state.jobs[completed.id] = completed
         response = client.get(
             f"/v1/jobs/{completed.id}/subtitles?format=srt",
             headers=headers,
@@ -88,3 +92,52 @@ def test_subtitle_download_endpoint_and_pending_state():
             headers=headers,
         )
         assert invalid.status_code == 422
+
+        running_delete = client.delete(f"/v1/jobs/{pending.id}", headers=headers)
+        assert running_delete.status_code == 409
+        deleted = client.delete(f"/v1/jobs/{completed.id}", headers=headers)
+        assert deleted.status_code == 200
+        assert client.get(f"/v1/jobs/{completed.id}", headers=headers).status_code == 404
+
+
+def test_completed_job_and_session_survive_app_restart():
+    with TestClient(main.create_app()) as first_client:
+        owner_id, headers = _register(first_client, "restart_test")
+        job = _persist_job(
+            first_client,
+            "durable-job",
+            owner_id,
+            "completed",
+            TRANSCRIPT,
+        )
+
+    with TestClient(main.create_app()) as second_client:
+        status_response = second_client.get(
+            f"/v1/jobs/{job.id}",
+            headers=headers,
+        )
+        assert status_response.status_code == 200
+        assert status_response.json()["status"] == "completed"
+        assert status_response.json()["transcript"]["translated_text"] == TRANSCRIPT["translated_text"]
+
+        subtitle_response = second_client.get(
+            f"/v1/jobs/{job.id}/subtitles?format=vtt",
+            headers=headers,
+        )
+        assert subtitle_response.status_code == 200
+        assert subtitle_response.text.startswith("WEBVTT")
+
+
+def test_interrupted_job_is_marked_failed_after_restart():
+    with TestClient(main.create_app()) as first_client:
+        owner_id, headers = _register(first_client, "interrupted_test")
+        job = _persist_job(first_client, "interrupted-job", owner_id, "queued")
+
+    with TestClient(main.create_app()) as second_client:
+        response = second_client.get(
+            f"/v1/jobs/{job.id}",
+            headers=headers,
+        )
+        assert response.status_code == 200
+        assert response.json()["status"] == "failed"
+        assert "restarted" in response.json()["error"]

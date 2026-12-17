@@ -5,8 +5,11 @@ import hmac
 import secrets
 import sqlite3
 import time
+from collections import OrderedDict, deque
+from contextlib import contextmanager
 import uuid
 from pathlib import Path
+from typing import Iterator
 
 
 PASSWORD_SCRYPT_N = 2**14
@@ -29,12 +32,17 @@ class AuthStore:
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self.initialize()
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
         connection = sqlite3.connect(self.database_path, timeout=5)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("PRAGMA busy_timeout = 5000")
-        return connection
+        try:
+            with connection:
+                yield connection
+        finally:
+            connection.close()
 
     def initialize(self) -> None:
         with self._connect() as connection:
@@ -179,20 +187,29 @@ class AuthStore:
 
 
 class RateLimiter:
-    """Single-process sliding-window limiter; deploy one API worker per instance."""
+    """Bounded single-process sliding-window limiter."""
+
+    MAX_TRACKED_KEYS = 10000
 
     def __init__(self):
-        from collections import defaultdict, deque
-
-        self._events = defaultdict(deque)
+        self._events: dict[str, deque[float]] = {}
+        self._recent: OrderedDict[str, float] = OrderedDict()
 
     def allow(self, key: str, limit: int, window_seconds: int) -> bool:
         now = time.monotonic()
-        events = self._events[key]
+        if key not in self._events and len(self._events) >= self.MAX_TRACKED_KEYS:
+            oldest_key, _ = self._recent.popitem(last=False)
+            self._events.pop(oldest_key, None)
+
+        events = self._events.setdefault(key, deque())
         cutoff = now - window_seconds
         while events and events[0] <= cutoff:
             events.popleft()
-        if len(events) >= limit:
-            return False
-        events.append(now)
-        return True
+
+        allowed = len(events) < limit
+        if allowed:
+            events.append(now)
+
+        self._recent.pop(key, None)
+        self._recent[key] = now
+        return allowed

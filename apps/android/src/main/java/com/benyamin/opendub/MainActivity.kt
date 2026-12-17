@@ -6,6 +6,8 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -55,6 +57,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun OpenDubHome() {
     val context = LocalContext.current
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
     var serverUrl by remember { mutableStateOf("https://YOUR-SERVER-HOST") }
     var selectedUri by remember { mutableStateOf<Uri?>(null) }
     var selectedVideoName by remember { mutableStateOf<String?>(null) }
@@ -152,9 +155,8 @@ private fun OpenDubHome() {
                         Thread {
                             try {
                                 val audioFile = extractAudio(context, uri)
-                                runOnUiThread { status = "صدا استخراج شد؛ در حال ارسال به سرور..." }
-                                val jobId = uploadAudio(baseUrl, audioFile)
-                                audioFile.delete()
+                                mainHandler.post { status = "صدا استخراج شد؛ در حال ارسال به سرور..." }
+                                val jobId = try { uploadAudio(baseUrl, audioFile) } finally { audioFile.delete() }
                                 runOnUiThread { status = "فایل ارسال شد؛ در انتظار پردازش و ترجمه..." }
                                 waitForCompletion(baseUrl, jobId) { message ->
                                     runOnUiThread { status = message }

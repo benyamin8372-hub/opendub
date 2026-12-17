@@ -430,11 +430,11 @@ private fun OpenDubHome() {
                         Thread {
                             try {
                                 val audioFile = extractAudio(context, uri)
-                                check(audioFile.length() <= MAX_UPLOAD_BYTES) {
-                                    "حجم صدای استخراج‌شده بیشتر از ۲۵۰ مگابایت است."
-                                }
-                                mainHandler.post { status = "صدا استخراج شد؛ در حال ارسال امن به سرور..." }
                                 val jobId = try {
+                                    check(audioFile.length() <= MAX_UPLOAD_BYTES) {
+                                        "حجم صدای استخراج‌شده بیشتر از ۲۵۰ مگابایت است."
+                                    }
+                                    mainHandler.post { status = "صدا استخراج شد؛ در حال ارسال امن به سرور..." }
                                     uploadAudio(baseUrl, audioFile, token)
                                 } finally {
                                     audioFile.delete()

@@ -8,14 +8,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 RUN groupadd --system opendub \
     && useradd --system --gid opendub --home-dir /home/opendub opendub \
-    && mkdir -p /var/cache/opendub /tmp/opendub/uploads /home/opendub \
-    && chown -R opendub:opendub /var/cache/opendub /tmp/opendub /home/opendub
+    && mkdir -p /var/cache/opendub /tmp/opendub/uploads /var/lib/opendub /home/opendub \
+    && chown -R opendub:opendub /var/cache/opendub /tmp/opendub /var/lib/opendub /home/opendub
 
 WORKDIR /app
 
 COPY apps/server/requirements.txt ./requirements.txt
 RUN apt-get update \
-    && apt-get install --no-install-recommends -y git build-essential \
+    && apt-get install --no-install-recommends -y git build-essential libgomp1 \
     && pip install --no-cache-dir -r requirements.txt \
     && apt-get purge -y --auto-remove git build-essential \
     && rm -rf /var/lib/apt/lists/*

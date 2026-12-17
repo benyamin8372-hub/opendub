@@ -127,7 +127,8 @@ def _create_account_job(client, username, job_id, status):
     return payload, {"Authorization": f"Bearer {payload['access_token']}"}
 
 
-def test_account_deletion_requires_password_and_removes_account_sessions_and_jobs():
+def test_account_deletion_requires_password_and_removes_account_sessions_and_jobs(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "UPLOAD_DIR", tmp_path)
     with TestClient(main.create_app()) as client:
         payload, headers = _create_account_job(
             client,

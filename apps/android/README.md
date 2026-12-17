@@ -10,9 +10,14 @@ Native Android application built with Kotlin and Jetpack Compose.
 4. Extract its existing audio track into a temporary M4A file on the device.
 5. Upload the audio to the authenticated OpenDub server.
 6. Poll the owned job while the server runs faster-whisper and English-to-Persian translation.
-7. Download the generated Persian SRT and save it through Android's document picker.
+7. Choose SRT, WebVTT, or TXT output and save the translated subtitles through Android's document picker.
+8. Reopen recent completed jobs from the account's history, download their subtitles again, or delete completed/failed results from the account history.
 
-The app does not perform speech recognition or translation on-device. Video files are not uploaded; only the extracted audio is sent to the server. The temporary audio file is deleted from the app cache after upload attempts complete.
+The app does not perform speech recognition or translation on-device. Video files are not uploaded; only the extracted audio is sent to the server after the user confirms the upload/retention notice. The temporary audio file is streamed with a fixed content length and deleted from the app cache after upload attempts complete. The app rejects extracted audio larger than 250 MiB before upload.
+
+## Privacy and consent
+
+Before processing each newly selected video, the user must confirm that only the extracted audio is uploaded to the HTTPS server. The current backend removes raw audio after ASR in the normal processing path and retains completed job metadata and translated text for 24 hours by default. See `docs/PRIVACY.md` and `docs/TERMS.md` for the development-stage data handling notes; these documents still require legal/operational review before public launch.
 
 ## Account and token security
 
@@ -37,7 +42,8 @@ Enter the deployed server base URL in the app, for example `https://opendub.exam
 - The UI displays textual processing states, not a precise percentage.
 - Processing duration depends on audio length and server hardware.
 - The backend currently keeps job queue, job metadata, and transcripts in process memory; server restarts lose active jobs and completed results.
-- The app currently downloads SRT. VTT and TXT are available in the server API but are not yet exposed in the Android UI.
+- Job history currently displays the newest 20 records and does not yet support filtering or pagination in the UI.
+- Account deletion and password recovery are not implemented.
 - Server HTTPS ingress, durable job storage, distributed rate limiting, monitoring, and measured capacity remain required before public launch.
 
 ## Build checks

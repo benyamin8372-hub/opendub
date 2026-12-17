@@ -1,34 +1,62 @@
-# OpenDub (هم‌زبان)
+# OpenDub
 
-**Local-first English → Persian subtitles and dubbing.**
+**تبدیل گفتار انگلیسی به زیرنویس فارسی — Android + self-hosted processing server**
 
-OpenDub generates natural Persian subtitles from English audio and video while keeping media on the user's device by default.
+OpenDub یک پروژهٔ اندرویدی برای ساخت زیرنویس فارسی از ویدئوهای دارای گفتار انگلیسی است. در نسخهٔ فعلی خروجی صوتی دوبله تولید نمی‌شود؛ خروجی‌ها زیرنویس SRT، WebVTT و متن ساده (TXT) هستند.
 
-## Project status
+## جریان کار
 
-OpenDub is in early development. The first milestone provides validated subtitle rendering (SRT, WebVTT, TXT). The next milestone adds a local English speech-recognition adapter powered by faster-whisper.
+1. کاربر در اپ اندروید حساب می‌سازد یا وارد می‌شود.
+2. ویدئو را از حافظهٔ گوشی انتخاب می‌کند.
+3. صدای ویدئو روی گوشی استخراج می‌شود؛ خود فایل ویدئو آپلود نمی‌شود.
+4. فقط فایل صوتی از طریق HTTPS به سرور OpenDub ارسال می‌شود.
+5. سرور با faster-whisper گفتار انگلیسی را به متن و قطعه‌های زمان‌دار تبدیل می‌کند.
+6. QuickMT متن هر قطعه را به فارسی ترجمه می‌کند.
+7. کاربر زیرنویس SRT، WebVTT یا TXT را ذخیره می‌کند و می‌تواند Jobهای قبلی حسابش را دوباره دریافت یا حذف کند.
 
-## Scope
+## اجزای پروژه
 
-- English → Persian only.
-- Local-first processing; no account or telemetry.
-- Pluggable speech recognition and translation adapters.
-- Persian SRT, WebVTT, and plain-text transcript output.
-- MIT licensed.
+- **Android:** Kotlin، Jetpack Compose، Android document picker، استخراج صوت با MediaExtractor/MediaMuxer، آپلود streaming.
+- **Authentication:** حساب کاربری username/password؛ گذرواژه‌ها با scrypt hash می‌شوند؛ توکن نشست با AES-GCM و Android Keystore روی گوشی رمز می‌شود.
+- **API:** FastAPI برای ثبت‌نام/ورود، آپلود، وضعیت Job، سابقهٔ شخصی و دانلود/حذف خروجی.
+- **ASR:** faster-whisper روی سرور اختصاصی.
+- **Translation:** مدل متن‌باز QuickMT برای English → Persian.
+- **Storage:** SQLite برای حساب‌ها، نشست‌ها، فرادادهٔ Jobها و متن ترجمه‌شده؛ فایل صوتی در فضای موقت.
+- **Deployment:** Docker و Docker Compose؛ تنظیم پیش‌فرض فقط روی loopback منتشر می‌شود.
 
-## Development
+## حفاظت از داده و محدودیت‌ها
 
-Requirements: Node.js 20+, pnpm 9+.
+- فایل ویدئو در گوشی باقی می‌ماند؛ صدای استخراج‌شده به سرور فرستاده می‌شود.
+- در مسیر عادی، فایل صوتی سرور پس از مرحلهٔ ASR حذف می‌شود.
+- Jobهای پایان‌یافته و متن ترجمه‌شده به‌طور پیش‌فرض تا ۲۴ ساعت نگهداری می‌شوند؛ مالک می‌تواند نتیجه را زودتر حذف کند.
+- حداکثر اندازهٔ فایل صوتی ۲۵۰ MiB است؛ محدودیت‌های تعداد Job برای هر حساب نیز اعمال می‌شود.
+- توکن‌ها، Jobها و زیرنویس‌ها حساب‌محور هستند.
+- نسخهٔ فعلی هنوز برای انتشار عمومی آماده نیست: HTTPS ingress، پایش عملیاتی، پشتیبان‌گیری امن، بازیابی/حذف کامل حساب، rate limiting توزیع‌شده و صف پایدار از کارهای باقی‌مانده‌اند.
+- پایگاه داده در سطح برنامه رمزنگاری نشده است؛ میزبان سرور باید از دیسک و نسخه‌های پشتیبان محافظت کند.
 
-```bash
-pnpm install
-pnpm test
-pnpm build
-```
+جزئیات پردازش داده در [سیاست حریم خصوصی](docs/PRIVACY.md) و [شرایط استفاده](docs/TERMS.md) آمده است. این اسناد نسخهٔ توسعه‌ای هستند و پیش از انتشار عمومی نیاز به بازبینی حقوقی و تکمیل اطلاعات میزبان سرویس دارند.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines.
-See [packages/models](packages/models/README.md) for the local ASR adapter.
+## وضعیت توسعه
+
+پروژه در مرحلهٔ توسعهٔ اولیه است. Pull Requestها به‌صورت Draft و زنجیره‌ای نگهداری می‌شوند تا وابستگی‌ها به‌ترتیب بررسی شوند. هیچ‌یک از PRهای فعلی Merge نشده‌اند. CI کامپایل Kotlin، تست‌های backend و ساخت Docker را بررسی می‌کند؛ CI جایگزین تست روی گوشی واقعی یا اجرای مدل‌ها روی سخت‌افزار مقصد نیست.
+
+**در حال حاضر سرور عمومی/دامنهٔ HTTPS عملیاتی تنظیم نشده، APK انتشار عمومی ساخته نشده و ظرفیت واقعی پنج کاربر هم‌زمان benchmark نشده است.** فایل APK جدید نیز در این مرحله تولید نمی‌شود.
+
+## اجرای سرور برای توسعه
+
+    docker compose -f compose.yaml config
+    docker compose -f compose.yaml up --build -d
+    docker compose -f compose.yaml logs -f opendub-server
+
+پورت به‌صورت پیش‌فرض روی 127.0.0.1:8000 bind شده است. این تنظیم را مستقیماً روی اینترنت باز نکنید. برای نصب محلی Python و اجرای تست‌ها، راهنمای [apps/server](apps/server/README.md) را ببینید.
+
+## ساختار اصلی
+
+- apps/android — اپ اندروید Native.
+- apps/server — API، احراز هویت، workerها و ذخیره‌سازی.
+- packages — اجزای هسته/CLI اولیهٔ پروژه.
+- Dockerfile و compose.yaml — baseline کانتینری توسعه.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+کد پروژه تحت مجوز MIT منتشر می‌شود؛ برای مدل ترجمه و وابستگی‌ها، مجوزهای جداگانهٔ هر جزء نیز باید رعایت شوند. مدل QuickMT مورد استفاده در این pipeline دارای attribution مستقل است؛ توضیح در راهنمای سرور آمده است.

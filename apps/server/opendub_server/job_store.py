@@ -132,6 +132,32 @@ class JobStore:
             ).fetchone()
         return int(row["count"])
 
+
+    def list_for_owner(
+        self,
+        owner_id: str,
+        limit: int = 20,
+        before_created_at: float | None = None,
+        before_id: str | None = None,
+    ) -> list[dict]:
+        """Return a bounded, newest-first page without transcript payloads."""
+        safe_limit = max(1, min(int(limit), 50))
+        sql = """
+            SELECT id, filename, size_bytes, status, error,
+                   created_at, updated_at, expires_at
+            FROM jobs
+            WHERE owner_id = ?
+        """
+        params: list[object] = [owner_id]
+        if before_created_at is not None and before_id is not None:
+            sql += " AND (created_at < ? OR (created_at = ? AND id < ?))"
+            params.extend([before_created_at, before_created_at, before_id])
+        sql += " ORDER BY created_at DESC, id DESC LIMIT ?"
+        params.append(safe_limit)
+        with self._connect() as connection:
+            rows = connection.execute(sql, params).fetchall()
+        return [dict(row) for row in rows]
+
     def recover_interrupted(self) -> int:
         """Mark non-terminal jobs failed after a restart; raw uploads are ephemeral."""
         now = time.time()
@@ -160,7 +186,7 @@ class JobStore:
         now = time.time()
         with self._connect() as connection:
             rows = connection.execute(
-                "SELECT id FROM jobs WHERE expires_at <= ?",
+                "SELECT id FROM jobs WHERE expires_at <= ? AND status IN ('completed', 'failed')",
                 (now,),
             ).fetchall()
             expired_ids = [row["id"] for row in rows]

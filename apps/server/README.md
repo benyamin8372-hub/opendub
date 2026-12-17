@@ -4,6 +4,8 @@ FastAPI service for online English speech recognition, English-to-Persian transl
 
 ## Current API
 
+Development-stage privacy and usage documents are in `docs/PRIVACY.md` and `docs/TERMS.md`. They are descriptive drafts, not final legal terms.
+
 ### Public endpoints
 
 - `GET /health` — process health.
@@ -39,11 +41,12 @@ Treat the access token like a password. Do not write it to logs, source control,
 ### Processing endpoints
 
 - `POST /v1/jobs` — upload audio (multipart field: `audio`).
+- `GET /v1/jobs?limit=20` — list the caller's recent jobs (1-50 per page; cursor-based pagination).
 - `GET /v1/jobs/{job_id}` — read job status and transcript.
 - `GET /v1/jobs/{job_id}/subtitles?format=srt|vtt|txt` — download translated subtitles.
 - `DELETE /v1/jobs/{job_id}` — delete a completed or failed job belonging to the caller.
 
-Job submission, status, transcript, and subtitle endpoints require authentication. Every job is associated with its submitting account. A different account receives HTTP 404 when requesting that job, so job IDs cannot be used to discover another user's content. Completed transcripts and job metadata are stored in SQLite and expire after 24 hours by default. A user can delete a completed or failed job earlier with the DELETE endpoint.
+Job history, submission, status, transcript, and subtitle endpoints require authentication. The history endpoint returns metadata only, not transcript bodies; each page is limited to 50 jobs and scoped to the current account. Every job is associated with its submitting account. A different account receives HTTP 404 when requesting that job, so job IDs cannot be used to discover another user's content. Completed transcripts and job metadata are stored in SQLite and expire after 24 hours by default. A user can delete a completed or failed job earlier with the DELETE endpoint.
 
 ## Processing pipeline
 
@@ -68,6 +71,7 @@ The first use downloads and caches model assets on the server. No third-party tr
 - Registration and login are rate-limited by client IP.
 - Job submissions are rate-limited per account and capped at two active jobs per account by default.
 - Upload size and queue depth are bounded.
+- Job list responses contain metadata only; transcript text is returned only by the owner-scoped job status/subtitle endpoints.
 - The API container runs as a non-root user with a read-only root filesystem, dropped Linux capabilities, and a loopback-only published port in Compose.
 
 The rate limiter is process-local and intended for the current single-worker deployment profile. It is not a distributed limiter. If a reverse proxy is used, set `OPENDUB_TRUSTED_PROXIES` to the exact proxy IP addresses before relying on `X-Forwarded-For`; forwarded headers from untrusted peers are ignored. Do not scale multiple API workers or replicas without moving rate limits and job coordination to shared infrastructure.

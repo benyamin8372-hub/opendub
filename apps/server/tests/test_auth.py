@@ -71,3 +71,35 @@ def test_job_endpoints_require_authentication():
         assert status_response.status_code == 401
         subtitle_response = client.get("/v1/jobs/unknown-job/subtitles")
         assert subtitle_response.status_code == 401
+
+
+def test_rate_limiter_restricts_requests_and_bounds_key_memory():
+    limiter = main.RateLimiter()
+    assert limiter.allow("user-a", limit=1, window_seconds=60) is True
+    assert limiter.allow("user-a", limit=1, window_seconds=60) is False
+
+    limiter.MAX_TRACKED_KEYS = 2
+    limiter.allow("user-b", limit=5, window_seconds=60)
+    limiter.allow("user-c", limit=5, window_seconds=60)
+    assert len(limiter._events) <= 2
+
+
+def test_forwarded_ip_is_ignored_unless_proxy_is_trusted(monkeypatch):
+    from starlette.requests import Request
+
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/",
+        "headers": [(b"x-forwarded-for", b"203.0.113.42, 10.0.0.1")],
+        "client": ("192.0.2.10", 12345),
+        "server": ("testserver", 80),
+        "scheme": "http",
+        "query_string": b"",
+    }
+    request = Request(scope)
+    monkeypatch.setattr(main, "TRUSTED_PROXY_IPS", set())
+    assert main._client_ip(request) == "192.0.2.10"
+
+    monkeypatch.setattr(main, "TRUSTED_PROXY_IPS", {"192.0.2.10", "10.0.0.1"})
+    assert main._client_ip(request) == "203.0.113.42"

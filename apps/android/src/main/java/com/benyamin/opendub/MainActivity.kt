@@ -18,9 +18,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -46,6 +50,13 @@ import java.net.URL
 import java.nio.charset.StandardCharsets
 import java.util.UUID
 
+private data class JobHistoryItem(
+    val id: String,
+    val filename: String,
+    val status: String,
+    val createdAt: Double
+)
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -69,6 +80,10 @@ private fun OpenDubHome() {
     var isProcessing by remember { mutableStateOf(false) }
     var isAuthenticating by remember { mutableStateOf(false) }
     var subtitleContent by remember { mutableStateOf<String?>(null) }
+    var outputFormat by remember { mutableStateOf("srt") }
+    var jobHistory by remember { mutableStateOf<List<JobHistoryItem>>(emptyList()) }
+    var uploadConsentAccepted by remember { mutableStateOf(false) }
+    var pendingDeleteJob by remember { mutableStateOf<JobHistoryItem?>(null) }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var registerMode by remember { mutableStateOf(false) }
@@ -83,6 +98,7 @@ private fun OpenDubHome() {
             selectedVideoName = queryDisplayName(context, uri) ?: uri.lastPathSegment ?: "ویدئوی انتخاب‌شده"
             status = "ویدئو انتخاب شد."
             subtitleContent = null
+            uploadConsentAccepted = false
             try {
                 context.contentResolver.takePersistableUriPermission(
                     uri,
@@ -95,7 +111,7 @@ private fun OpenDubHome() {
     }
 
     val saveSubtitle = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/x-subrip")
+        contract = ActivityResultContracts.CreateDocument("text/plain")
     ) { uri ->
         if (uri != null && subtitleContent != null) {
             try {
@@ -177,15 +193,19 @@ private fun OpenDubHome() {
                                 status = "نام کاربری و گذرواژه را وارد کنید."
                                 return@Button
                             }
+                            val enteredUsername = username.trim()
+                            val enteredPassword = password
+                            val shouldRegister = registerMode
                             isAuthenticating = true
-                            status = if (registerMode) "در حال ساخت حساب..." else "در حال ورود..."
+                            password = ""
+                            status = if (shouldRegister) "در حال ساخت حساب..." else "در حال ورود..."
                             Thread {
                                 try {
                                     val result = authenticateUser(
                                         baseUrl = baseUrl,
-                                        username = username.trim(),
-                                        password = password,
-                                        register = registerMode
+                                        username = enteredUsername,
+                                        password = enteredPassword,
+                                        register = shouldRegister
                                     )
                                     tokenStore.save(result.first, result.second)
                                     mainHandler.post {
@@ -235,6 +255,10 @@ private fun OpenDubHome() {
                             accessToken = null
                             accountUsername = ""
                             password = ""
+                            jobHistory = emptyList()
+                            subtitleContent = null
+                            uploadConsentAccepted = false
+                            pendingDeleteJob = null
                             status = "از حساب خارج شدید."
                             if (oldToken != null) {
                                 Thread {
@@ -250,6 +274,79 @@ private fun OpenDubHome() {
                         enabled = !isProcessing
                     ) {
                         Text("خروج از حساب")
+                    }
+                    Button(
+                        onClick = {
+                            val token = accessToken ?: return@Button
+                            val baseUrl = serverUrl.trim().trimEnd('/')
+                            if (!baseUrl.startsWith("https://")) {
+                                status = "نشانی سرور باید با https:// شروع شود."
+                                return@Button
+                            }
+                            isAuthenticating = true
+                            status = "در حال دریافت سابقه پردازش‌ها..."
+                            Thread {
+                                try {
+                                    val items = fetchJobHistory(baseUrl, token)
+                                    mainHandler.post {
+                                        jobHistory = items
+                                        isAuthenticating = false
+                                        status = "سابقه پردازش‌ها به‌روزرسانی شد."
+                                    }
+                                } catch (error: Exception) {
+                                    mainHandler.post {
+                                        isAuthenticating = false
+                                        status = "دریافت سابقه ناموفق بود: ${error.message ?: "خطای ناشناخته"}"
+                                    }
+                                }
+                            }.start()
+                        },
+                        modifier = Modifier.padding(top = 8.dp),
+                        enabled = !isProcessing && !isAuthenticating
+                    ) {
+                        Text("به‌روزرسانی سابقه پردازش")
+                    }
+                    jobHistory.forEach { item ->
+                        Button(
+                            onClick = {
+                                val token = accessToken ?: return@Button
+                                val baseUrl = serverUrl.trim().trimEnd('/')
+                                val chosenFormat = outputFormat
+                                isProcessing = true
+                                status = "در حال دریافت زیرنویس قبلی..."
+                                Thread {
+                                    try {
+                                        val content = downloadSubtitle(baseUrl, item.id, token, chosenFormat)
+                                        mainHandler.post {
+                                            selectedVideoName = item.filename
+                                            subtitleContent = content
+                                            isProcessing = false
+                                            status = "زیرنویس پردازش قبلی آماده ذخیره است."
+                                        }
+                                    } catch (error: Exception) {
+                                        mainHandler.post {
+                                            isProcessing = false
+                                            status = "دریافت زیرنویس ناموفق بود: ${error.message ?: "خطای ناشناخته"}"
+                                        }
+                                    }
+                                }.start()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            enabled = !isProcessing && !isAuthenticating && item.status == "completed"
+                        ) {
+                            Text("${item.filename} — ${item.status}")
+                        }
+                        if (item.status == "completed" || item.status == "failed") {
+                            Button(
+                                onClick = { pendingDeleteJob = item },
+                                modifier = Modifier.padding(top = 2.dp),
+                                enabled = !isProcessing && !isAuthenticating
+                            ) {
+                                Text("حذف از سابقه")
+                            }
+                        }
                     }
                 }
 
@@ -267,6 +364,50 @@ private fun OpenDubHome() {
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = uploadConsentAccepted,
+                        onCheckedChange = { uploadConsentAccepted = it },
+                        enabled = !isProcessing && !isAuthenticating
+                    )
+                    Text(
+                        text = "با ارسال صدا به سرور HTTPS موافقم. ویدئوی اصلی روی گوشی می‌ماند؛ صدای استخراج‌شده در مسیر عادی پس از تشخیص گفتار حذف می‌شود و متن ترجمه‌شده تا ۲۴ ساعت نگهداری می‌شود.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                Text(
+                    text = "فرمت زیرنویس خروجی",
+                    modifier = Modifier.padding(top = 18.dp),
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("srt", "vtt", "txt").forEach { format ->
+                        Button(
+                            onClick = {
+                                outputFormat = format
+                                subtitleContent = null
+                            },
+                            modifier = Modifier.weight(1f),
+                            enabled = !isProcessing
+                        ) {
+                            Text(
+                                if (outputFormat == format) "✓ ${format.uppercase()}"
+                                else format.uppercase()
+                            )
+                        }
+                    }
+                }
                 Button(
                     onClick = {
                         val uri = selectedUri ?: return@Button
@@ -276,14 +417,24 @@ private fun OpenDubHome() {
                             status = "نشانی سرور باید با https:// شروع شود."
                             return@Button
                         }
+                        if (!uploadConsentAccepted) {
+                            status = "برای ارسال فایل، ابتدا توضیح پردازش و نگهداری داده را تأیید کنید."
+                            return@Button
+                        }
                         isProcessing = true
+                        uploadConsentAccepted = false
                         subtitleContent = null
                         status = "در حال استخراج صدای ویدئو..."
+                        val chosenFormat = outputFormat
+                        val chosenFilename = selectedVideoName ?: "video"
                         Thread {
                             try {
                                 val audioFile = extractAudio(context, uri)
-                                mainHandler.post { status = "صدا استخراج شد؛ در حال ارسال امن به سرور..." }
                                 val jobId = try {
+                                    check(audioFile.length() <= MAX_UPLOAD_BYTES) {
+                                        "حجم صدای استخراج‌شده بیشتر از ۲۵۰ مگابایت است."
+                                    }
+                                    mainHandler.post { status = "صدا استخراج شد؛ در حال ارسال امن به سرور..." }
                                     uploadAudio(baseUrl, audioFile, token)
                                 } finally {
                                     audioFile.delete()
@@ -292,9 +443,17 @@ private fun OpenDubHome() {
                                 waitForCompletion(baseUrl, jobId, token) { message ->
                                     mainHandler.post { status = message }
                                 }
-                                val srt = downloadSubtitle(baseUrl, jobId, token)
+                                val subtitles = downloadSubtitle(baseUrl, jobId, token, chosenFormat)
                                 mainHandler.post {
-                                    subtitleContent = srt
+                                    subtitleContent = subtitles
+                                    jobHistory = listOf(
+                                        JobHistoryItem(
+                                            jobId,
+                                            chosenFilename,
+                                            "completed",
+                                            System.currentTimeMillis() / 1000.0
+                                        )
+                                    ) + jobHistory.filterNot { it.id == jobId }
                                     isProcessing = false
                                     status = "زیرنویس فارسی آماده است. برای ذخیره روی دکمه زیر بزنید."
                                 }
@@ -304,6 +463,10 @@ private fun OpenDubHome() {
                                         tokenStore.clear()
                                         accessToken = null
                                         accountUsername = ""
+                                        jobHistory = emptyList()
+                                        subtitleContent = null
+                                        uploadConsentAccepted = false
+                                        pendingDeleteJob = null
                                         status = "نشست شما منقضی یا باطل شده است؛ دوباره وارد شوید."
                                     } else {
                                         status = "پردازش ناموفق بود: ${error.message ?: "خطای ناشناخته"}"
@@ -316,7 +479,8 @@ private fun OpenDubHome() {
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 16.dp),
-                    enabled = selectedUri != null && accessToken != null && !isProcessing && !isAuthenticating
+                    enabled = selectedUri != null && accessToken != null &&
+                        uploadConsentAccepted && !isProcessing && !isAuthenticating
                 ) {
                     Text(if (isProcessing) "در حال پردازش..." else "شروع پردازش")
                 }
@@ -324,17 +488,62 @@ private fun OpenDubHome() {
                     Button(
                         onClick = {
                             val baseName = selectedVideoName?.substringBeforeLast('.', "subtitle") ?: "subtitle"
-                            saveSubtitle.launch("$baseName.fa.srt")
+                            saveSubtitle.launch("$baseName.fa.$outputFormat")
                         },
                         modifier = Modifier.padding(top = 12.dp)
                     ) {
-                        Text("ذخیره زیرنویس SRT")
+                        Text("ذخیره زیرنویس ${outputFormat.uppercase()}")
                     }
                 }
                 Text(
                     text = status,
                     modifier = Modifier.padding(top = 20.dp),
                     style = MaterialTheme.typography.bodyMedium
+                )
+            }
+            pendingDeleteJob?.let { item ->
+                AlertDialog(
+                    onDismissRequest = { pendingDeleteJob = null },
+                    title = { Text("حذف نتیجهٔ پردازش؟") },
+                    text = {
+                        Text("زیرنویس و فرادادهٔ این پردازش برای همیشه از سابقهٔ حساب حذف می‌شود.")
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                val token = accessToken
+                                val baseUrl = serverUrl.trim().trimEnd('/')
+                                pendingDeleteJob = null
+                                if (token != null && baseUrl.startsWith("https://")) {
+                                    isAuthenticating = true
+                                    status = "در حال حذف نتیجه..."
+                                    Thread {
+                                        try {
+                                            deleteRemoteJob(baseUrl, item.id, token)
+                                            val updated = fetchJobHistory(baseUrl, token)
+                                            mainHandler.post {
+                                                jobHistory = updated
+                                                isAuthenticating = false
+                                                status = "نتیجه از سابقه حذف شد."
+                                            }
+                                        } catch (error: Exception) {
+                                            mainHandler.post {
+                                                isAuthenticating = false
+                                                status = "حذف نتیجه ناموفق بود: ${error.message ?: "خطای ناشناخته"}"
+                                            }
+                                        }
+                                    }.start()
+                                }
+                            }
+                        ) {
+                            Text("حذف")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { pendingDeleteJob = null }) {
+                            Text("انصراف")
+                        }
+                    }
                 )
             }
         }
@@ -438,23 +647,31 @@ private fun extractAudio(context: Context, videoUri: Uri): File {
     }
 }
 
+private const val MAX_UPLOAD_BYTES = 250L * 1024L * 1024L
+
 private fun uploadAudio(baseUrl: String, audioFile: File, accessToken: String): String {
     val boundary = "OpenDub-${UUID.randomUUID()}"
+    val header = (
+        "--$boundary\r\n" +
+            "Content-Disposition: form-data; name=\"audio\"; filename=\"audio.m4a\"\r\n" +
+            "Content-Type: audio/mp4\r\n\r\n"
+        ).toByteArray(StandardCharsets.UTF_8)
+    val footer = "\r\n--$boundary--\r\n".toByteArray(StandardCharsets.UTF_8)
+    val contentLength = header.size.toLong() + audioFile.length() + footer.size.toLong()
     val connection = (URL("$baseUrl/v1/jobs").openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"
         doOutput = true
         connectTimeout = 30_000
-        readTimeout = 120_000
+        readTimeout = 600_000
+        setFixedLengthStreamingMode(contentLength)
         setRequestProperty("Authorization", "Bearer $accessToken")
         setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
     }
     try {
         connection.outputStream.buffered().use { output ->
-            output.write("--$boundary\r\n".toByteArray())
-            output.write("Content-Disposition: form-data; name=\"audio\"; filename=\"audio.m4a\"\r\n".toByteArray())
-            output.write("Content-Type: audio/mp4\r\n\r\n".toByteArray())
-            audioFile.inputStream().buffered().use { it.copyTo(output) }
-            output.write("\r\n--$boundary--\r\n".toByteArray())
+            output.write(header)
+            audioFile.inputStream().buffered().use { it.copyTo(output, 64 * 1024) }
+            output.write(footer)
         }
         val code = connection.responseCode
         val stream = if (code in 200..299) connection.inputStream else connection.errorStream
@@ -501,8 +718,14 @@ private fun waitForCompletion(
     error("زمان انتظار برای پردازش به پایان رسید.")
 }
 
-private fun downloadSubtitle(baseUrl: String, jobId: String, accessToken: String): String {
-    val connection = (URL("$baseUrl/v1/jobs/$jobId/subtitles?format=srt").openConnection() as HttpURLConnection).apply {
+private fun downloadSubtitle(
+    baseUrl: String,
+    jobId: String,
+    accessToken: String,
+    format: String
+): String {
+    require(format in setOf("srt", "vtt", "txt")) { "فرمت زیرنویس پشتیبانی نمی‌شود." }
+    val connection = (URL("$baseUrl/v1/jobs/$jobId/subtitles?format=$format").openConnection() as HttpURLConnection).apply {
         requestMethod = "GET"
         connectTimeout = 15_000
         readTimeout = 60_000
@@ -515,6 +738,51 @@ private fun downloadSubtitle(baseUrl: String, jobId: String, accessToken: String
             error("HTTP $code: $body")
         }
         return connection.inputStream.bufferedReader(Charsets.UTF_8).use(BufferedReader::readText)
+    } finally {
+        connection.disconnect()
+    }
+}
+
+private fun deleteRemoteJob(baseUrl: String, jobId: String, accessToken: String) {
+    val connection = (URL("$baseUrl/v1/jobs/$jobId").openConnection() as HttpURLConnection).apply {
+        requestMethod = "DELETE"
+        connectTimeout = 15_000
+        readTimeout = 30_000
+        setRequestProperty("Authorization", "Bearer $accessToken")
+    }
+    try {
+        val code = connection.responseCode
+        if (code !in 200..299) {
+            val body = connection.errorStream?.bufferedReader()?.use(BufferedReader::readText).orEmpty()
+            error("HTTP $code: $body")
+        }
+    } finally {
+        connection.disconnect()
+    }
+}
+
+private fun fetchJobHistory(baseUrl: String, accessToken: String): List<JobHistoryItem> {
+    val connection = (URL("$baseUrl/v1/jobs?limit=20").openConnection() as HttpURLConnection).apply {
+        requestMethod = "GET"
+        connectTimeout = 15_000
+        readTimeout = 30_000
+        setRequestProperty("Authorization", "Bearer $accessToken")
+    }
+    try {
+        val code = connection.responseCode
+        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+        val body = stream?.bufferedReader()?.use(BufferedReader::readText).orEmpty()
+        if (code !in 200..299) error("HTTP $code: $body")
+        val items = JSONObject(body).getJSONArray("items")
+        return (0 until items.length()).map { index ->
+            val item = items.getJSONObject(index)
+            JobHistoryItem(
+                id = item.getString("id"),
+                filename = item.getString("filename"),
+                status = item.getString("status"),
+                createdAt = item.optDouble("created_at", 0.0)
+            )
+        }
     } finally {
         connection.disconnect()
     }

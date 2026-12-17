@@ -17,11 +17,11 @@ type ModelName = typeof MODELS[number];
 
 function usage(): void {
   process.stdout.write(
-    "OpenDub — English → Persian subtitle toolkit\\n\\n" +
-    "Usage:\\n" +
-    "  opendub render <segments.json> --format <srt|vtt|txt> [--out <file>]\\n" +
-    "  opendub transcribe <media-file> [--model <tiny|base|small|medium|large-v3>] [--out <file>]\\n" +
-    "  opendub --help\\n"
+    "OpenDub — English → Persian subtitle toolkit\n\n" +
+    "Usage:\n" +
+    "  opendub render <segments.json> --format <srt|vtt|txt> [--out <file>]\n" +
+    "  opendub transcribe <media-file> [--model <tiny|base|small|medium|large-v3>] [--out <file>]\n" +
+    "  opendub --help\n"
   );
 }
 
@@ -43,7 +43,7 @@ async function renderCommand(args: readonly string[]): Promise<void> {
   const raw: unknown = JSON.parse(await readFile(inputPath, "utf8"));
   const segments = parseSubtitleSegments(raw);
   await writeFile(outputPath, renderSubtitle(segments, format), "utf8");
-  process.stdout.write(`Wrote ${segments.length} segment(s) as ${format.toUpperCase()} to ${outputPath}\\n`);
+  process.stdout.write(`Wrote ${segments.length} segment(s) as ${format.toUpperCase()} to ${outputPath}\n`);
 }
 
 async function transcribeCommand(args: readonly string[]): Promise<void> {
@@ -65,9 +65,9 @@ async function transcribeCommand(args: readonly string[]): Promise<void> {
   const wavPath = join(temporaryDirectory, "audio.wav");
 
   try {
-    process.stdout.write("Extracting audio with FFmpeg...\\n");
+    process.stdout.write("Extracting audio with FFmpeg...\n");
     await extractAudio(resolve(inputPath), wavPath, ffmpegExecutable);
-    process.stdout.write(`Transcribing locally with faster-whisper (${model})...\\n`);
+    process.stdout.write(`Transcribing locally with faster-whisper (${model})...\n`);
     const recognizer = new FasterWhisperAdapter({
       workerPath,
       model,
@@ -76,10 +76,10 @@ async function transcribeCommand(args: readonly string[]): Promise<void> {
       pythonExecutable
     });
     const result = await recognizer.transcribe({ mediaPath: wavPath });
-    await writeFile(outputPath, `${JSON.stringify(result, null, 2)}\\n`, "utf8");
+    await writeFile(outputPath, `${JSON.stringify(result, null, 2)}\n`, "utf8");
     process.stdout.write(
-      `Transcribed ${result.segments.length} segment(s) / ${result.duration.toFixed(1)} seconds.\\n` +
-      `English transcript saved to ${outputPath}\\n`
+      `Transcribed ${result.segments.length} segment(s) / ${result.duration.toFixed(1)} seconds.\n` +
+      `English transcript saved to ${outputPath}\n`
     );
   } finally {
     await rm(temporaryDirectory, { recursive: true, force: true });
@@ -100,6 +100,6 @@ async function main(args: readonly string[]): Promise<void> {
 
 main(process.argv.slice(2)).catch((error: unknown) => {
   const message = error instanceof Error ? error.message : "Unexpected error";
-  process.stderr.write(`opendub: ${message}\\n`);
+  process.stderr.write(`opendub: ${message}\n`);
   process.exitCode = 1;
 });

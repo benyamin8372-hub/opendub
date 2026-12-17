@@ -84,6 +84,8 @@ private fun OpenDubHome() {
     var jobHistory by remember { mutableStateOf<List<JobHistoryItem>>(emptyList()) }
     var uploadConsentAccepted by remember { mutableStateOf(false) }
     var pendingDeleteJob by remember { mutableStateOf<JobHistoryItem?>(null) }
+    var showDeleteAccountDialog by remember { mutableStateOf(false) }
+    var deleteAccountPassword by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var registerMode by remember { mutableStateOf(false) }
@@ -274,6 +276,16 @@ private fun OpenDubHome() {
                         enabled = !isProcessing
                     ) {
                         Text("خروج از حساب")
+                    }
+                    Button(
+                        onClick = {
+                            deleteAccountPassword = ""
+                            showDeleteAccountDialog = true
+                        },
+                        modifier = Modifier.padding(top = 8.dp),
+                        enabled = !isProcessing && !isAuthenticating
+                    ) {
+                        Text("حذف کامل حساب")
                     }
                     Button(
                         onClick = {
@@ -501,6 +513,88 @@ private fun OpenDubHome() {
                     style = MaterialTheme.typography.bodyMedium
                 )
             }
+            if (showDeleteAccountDialog) {
+                AlertDialog(
+                    onDismissRequest = {
+                        if (!isAuthenticating) {
+                            showDeleteAccountDialog = false
+                            deleteAccountPassword = ""
+                        }
+                    },
+                    title = { Text("حذف کامل حساب") },
+                    text = {
+                        Column {
+                            Text(
+                                "این کار حساب، نشست‌های ورود، سابقهٔ پردازش‌ها و زیرنویس‌های ذخیره‌شده را برای همیشه حذف می‌کند. برای تأیید، گذرواژهٔ فعلی را وارد کنید."
+                            )
+                            OutlinedTextField(
+                                value = deleteAccountPassword,
+                                onValueChange = { deleteAccountPassword = it },
+                                label = { Text("گذرواژهٔ فعلی") },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                enabled = !isAuthenticating,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 12.dp)
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(
+                            enabled = deleteAccountPassword.isNotEmpty() && !isAuthenticating,
+                            onClick = {
+                                val token = accessToken
+                                val baseUrl = serverUrl.trim().trimEnd('/')
+                                val currentPassword = deleteAccountPassword
+                                if (token == null || !baseUrl.startsWith("https://")) {
+                                    status = "نشانی HTTPS یا نشست ورود معتبر نیست."
+                                    return@TextButton
+                                }
+                                showDeleteAccountDialog = false
+                                deleteAccountPassword = ""
+                                isAuthenticating = true
+                                status = "در حال حذف حساب و اطلاعات ذخیره‌شده..."
+                                Thread {
+                                    try {
+                                        deleteRemoteAccount(baseUrl, token, currentPassword)
+                                        tokenStore.clear()
+                                        mainHandler.post {
+                                            accessToken = null
+                                            accountUsername = ""
+                                            password = ""
+                                            jobHistory = emptyList()
+                                            subtitleContent = null
+                                            uploadConsentAccepted = false
+                                            pendingDeleteJob = null
+                                            isAuthenticating = false
+                                            status = "حساب کاربری و اطلاعات مرتبط با آن حذف شد."
+                                        }
+                                    } catch (error: Exception) {
+                                        mainHandler.post {
+                                            isAuthenticating = false
+                                            status = "حذف حساب انجام نشد: ${error.message ?: "خطای ناشناخته"}"
+                                        }
+                                    }
+                                }.start()
+                            }
+                        ) {
+                            Text("حذف دائمی حساب")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            enabled = !isAuthenticating,
+                            onClick = {
+                                showDeleteAccountDialog = false
+                                deleteAccountPassword = ""
+                            }
+                        ) {
+                            Text("انصراف")
+                        }
+                    }
+                )
+            }
             pendingDeleteJob?.let { item ->
                 AlertDialog(
                     onDismissRequest = { pendingDeleteJob = null },
@@ -578,6 +672,40 @@ private fun authenticateUser(
         if (code !in 200..299) error("HTTP $code: $body")
         val response = JSONObject(body)
         return response.getString("access_token") to response.getString("username")
+    } finally {
+        connection.disconnect()
+    }
+}
+
+private fun deleteRemoteAccount(
+    baseUrl: String,
+    accessToken: String,
+    currentPassword: String
+) {
+    val connection = (URL("$baseUrl/v1/auth/account").openConnection() as HttpURLConnection).apply {
+        requestMethod = "DELETE"
+        doOutput = true
+        connectTimeout = 20_000
+        readTimeout = 30_000
+        setRequestProperty("Authorization", "Bearer $accessToken")
+        setRequestProperty("Content-Type", "application/json; charset=utf-8")
+    }
+    try {
+        val payload = JSONObject().put("password", currentPassword).toString()
+        connection.outputStream.use {
+            it.write(payload.toByteArray(StandardCharsets.UTF_8))
+        }
+        val code = connection.responseCode
+        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+        val body = stream?.bufferedReader()?.use(BufferedReader::readText).orEmpty()
+        if (code !in 200..299) {
+            val detail = try {
+                JSONObject(body).optString("detail", body)
+            } catch (_: Exception) {
+                body
+            }
+            error("HTTP $code: $detail")
+        }
     } finally {
         connection.disconnect()
     }

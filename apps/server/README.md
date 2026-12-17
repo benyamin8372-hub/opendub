@@ -1,22 +1,85 @@
 # OpenDub Server
 
-FastAPI service for online OpenDub processing.
+FastAPI service for online English speech recognition, English-to-Persian translation, and subtitle export.
 
-## Current milestone
+## Current API
 
-- Health endpoint: `GET /health`
-- Capacity endpoint: `GET /v1/capacity`
-- Audio intake: `POST /v1/jobs` (multipart field: `audio`)
-- Job status and transcript: `GET /v1/jobs/{job_id}`
-- Subtitle download: `GET /v1/jobs/{job_id}/subtitles?format=srt|vtt|txt`
+### Public endpoints
+
+- `GET /health` — process health.
+- `GET /v1/capacity` — aggregate queue and worker counts.
+
+### Account endpoints
+
+- `POST /v1/auth/register` — create a username/password account and return a bearer session.
+- `POST /v1/auth/login` — authenticate and issue a new bearer session.
+- `GET /v1/auth/me` — identify the current account.
+- `POST /v1/auth/logout` — revoke the current session.
+
+Registration accepts usernames of 3-32 characters (`a-z`, `0-9`, dot, dash, underscore) and passwords of 10-128 characters. The service does not collect email addresses or phone numbers in this milestone. Account recovery and email verification are not implemented.
+
+Example registration:
+
+```bash
+curl -X POST http://127.0.0.1:8000/v1/auth/register \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"sample_user","password":"a-long-unique-password"}'
+```
+
+The response contains an `access_token`. Send it on every job request:
+
+```bash
+curl -X POST http://127.0.0.1:8000/v1/jobs \
+  -H 'Authorization: Bearer YOUR_ACCESS_TOKEN' \
+  -F 'audio=@/path/to/audio.m4a'
+```
+
+Treat the access token like a password. Do not write it to logs, source control, crash reports, or analytics. Sessions expire after 30 days; logout revokes the active token. A maximum of 10 sessions per account is retained.
+
+### Processing endpoints
+
+- `POST /v1/jobs` — upload audio (multipart field: `audio`).
+- `GET /v1/jobs/{job_id}` — read job status and transcript.
+- `GET /v1/jobs/{job_id}/subtitles?format=srt|vtt|txt` — download translated subtitles.
+
+Job submission, status, transcript, and subtitle endpoints require authentication. Every job is associated with its submitting account. A different account receives HTTP 404 when requesting that job, so job IDs cannot be used to discover another user's content.
+
+## Processing pipeline
+
 - Background processing workers (5 by default) with a bounded waiting queue (20 by default).
 - English speech recognition using faster-whisper.
 - English-to-Persian translation using the open model `quickmt/quickmt-en-fa`.
-- Translation is performed per recognized segment and retains each segment's original timestamps.
-- Completed jobs can export Persian subtitles as SRT, WebVTT, or plain TXT. The download endpoint returns HTTP 409 until processing is complete.
+- Translation runs per recognized segment and retains the original timestamps.
+- SRT, WebVTT, and plain TXT subtitle export.
 - Upload limit: 250 MiB by default.
+- Raw uploaded audio is removed immediately after transcription, before translation; failures also trigger cleanup.
+- Startup cleanup removes upload files older than the configured retention window.
 
-The first use downloads and caches both model assets on the server. No third-party translation inference API is used. The model repository identifies the model as CC-BY-4.0; retain required attribution when distributing or operating it.
+The first use downloads and caches model assets on the server. No third-party translation inference API is used. The model repository identifies the model as CC-BY-4.0; retain required attribution when distributing or operating it.
+
+## Security controls in this milestone
+
+- Passwords are stored as salted scrypt hashes; plaintext passwords are not stored.
+- Session tokens are random, high-entropy bearer tokens. Only SHA-256 token digests are stored in SQLite.
+- User records and sessions persist in SQLite across restarts when the configured database path is on a persistent volume.
+- Job operations enforce owner identity; unknown and foreign-owned jobs both return 404.
+- Registration and login are rate-limited by client IP.
+- Job submissions are rate-limited per account and capped at two active jobs per account by default.
+- Upload size and queue depth are bounded.
+- The API container runs as a non-root user with a read-only root filesystem, dropped Linux capabilities, and a loopback-only published port in Compose.
+
+The rate limiter is process-local and intended for the current single-worker deployment profile. It is not a distributed limiter. Do not scale multiple API workers or replicas without moving rate limits and job coordination to shared infrastructure.
+
+## Important remaining limitations
+
+This is still a development milestone, not a public-production release.
+
+- Job metadata, queue state, and transcripts remain in process memory. Jobs/results are lost if the API restarts. SQLite persistence currently covers accounts and sessions only.
+- The Android client has not yet been updated with account registration/login and secure token storage. Its current job calls will receive HTTP 401 until that client work lands.
+- HTTPS must be configured at a trusted reverse proxy or managed ingress before internet exposure. Do not expose the current loopback-bound Compose port directly.
+- Email verification, account recovery, account deletion, admin moderation, distributed rate limiting, durable job storage, persistent queue recovery, request-body timeouts, monitoring, backups, and server-side quotas by storage/compute remain future work.
+- The five-worker setting is a software concurrency ceiling, not a throughput guarantee. Model execution consumes significant RAM; benchmark the actual CPU/RAM/GPU and media sizes before enabling concurrency above one.
+- The model weights are downloaded on first use; ensure outbound connectivity and sufficient persistent disk space.
 
 ## Run locally
 
@@ -33,23 +96,19 @@ uvicorn opendub_server.main:app --host 127.0.0.1 --port 8000
 - `OPENDUB_MAX_CONCURRENT_JOBS` (default: `5`)
 - `OPENDUB_QUEUE_LIMIT` (default: `20`)
 - `OPENDUB_MAX_UPLOAD_BYTES` (default: `262144000`)
+- `OPENDUB_MAX_ACTIVE_JOBS_PER_USER` (default: `2`)
+- `OPENDUB_JOB_SUBMISSIONS_PER_HOUR` (default: `8`)
+- `OPENDUB_AUTH_REGISTER_LIMIT` (default: `5` per IP per hour)
+- `OPENDUB_AUTH_LOGIN_LIMIT` (default: `10` per IP per hour)
+- `OPENDUB_AUTH_RATE_WINDOW_SECONDS` (default: `3600`)
 - `OPENDUB_UPLOAD_DIR` (default: `/tmp/opendub/uploads`)
+- `OPENDUB_DATABASE_PATH` (default: `/tmp/opendub/data/opendub.sqlite3`)
+- `OPENDUB_STALE_UPLOAD_TTL_SECONDS` (default: `86400`)
 - `OPENDUB_WHISPER_MODEL` (default: `small`)
 - `OPENDUB_WHISPER_DEVICE` (default: `cpu`)
 - `OPENDUB_WHISPER_COMPUTE_TYPE` (default: `int8`)
 - `OPENDUB_TRANSLATION_MODEL` (default: `quickmt/quickmt-en-fa`)
 - `OPENDUB_TRANSLATION_DEVICE` (default: `cpu`)
-
-A five-worker configuration is a software concurrency ceiling, not a guarantee that a small server can process five jobs efficiently. The speech and translation models consume significant memory; benchmark the selected server and consider limiting model execution separately from queued jobs before public deployment.
-
-## Security and deployment status
-
-Do not expose this prototype publicly yet. Authentication, per-user authorization, rate limiting, durable job storage, encrypted deployment, resource quotas, model warm-up, and cleanup policies for job metadata must be added before public deployment. Uploaded audio is deleted after processing finishes or fails. Jobs and results currently live only in process memory and are lost on restart.
-
-## Translation model attribution
-
-Model: `quickmt/quickmt-en-fa`, by the QuickMT project. License: CC-BY-4.0. Model card: https://huggingface.co/quickmt/quickmt-en-fa
-
 
 ## Container deployment baseline
 
@@ -61,8 +120,8 @@ docker compose -f compose.yaml up --build -d
 docker compose -f compose.yaml logs -f opendub-server
 ```
 
-The Compose service binds to `127.0.0.1:8000`, uses a persistent volume for downloaded model files, keeps temporary uploads under the container's temporary filesystem, runs as a non-root user, drops Linux capabilities, and uses a read-only root filesystem. The default container profile intentionally limits the worker count to one and queue depth to five; adjust only after measuring memory and throughput on the actual host.
+Compose persists model assets in `opendub-model-cache` and user/session data in `opendub-data`. Temporary uploads stay under the container's temporary filesystem. The default container profile intentionally limits the worker count to one and queue depth to five; adjust only after measuring memory and throughput on the actual host.
 
-The first processing request may be slow because model files are downloaded and cached. Ensure the host has sufficient disk space and outbound access to the model repository. The model cache volume persists across container recreation.
+## Translation model attribution
 
-**This is not a public deployment recipe.** The API currently has no authentication or per-user job ownership. Keep the port bound to loopback and do not expose it through a public reverse proxy or firewall until authentication, authorization, rate limiting, quotas, durable job storage, and operational monitoring are implemented. HTTPS must terminate at a properly configured reverse proxy or managed ingress. The five-job target has not been benchmarked and is not guaranteed by this configuration.
+Model: `quickmt/quickmt-en-fa`, by the QuickMT project. License: CC-BY-4.0. Model card: https://huggingface.co/quickmt/quickmt-en-fa

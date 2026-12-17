@@ -115,6 +115,34 @@ async function translateCommand(args: readonly string[]): Promise<void> {
   process.stdout.write(`Persian SRT saved to ${outputPath}\n`);
 }
 
+
+async function dubCommand(args: readonly string[]): Promise<void> {
+  const inputPath = args[1];
+  if (inputPath === undefined || inputPath.startsWith("--")) {
+    throw new Error("Usage: opendub dub <media-file> --translation-model <model-name> [--asr-model <name>] [--endpoint <url>] [--out <file>]");
+  }
+  const translationModel = option(args, "--translation-model");
+  if (translationModel === undefined) throw new Error("The dub command requires --translation-model <model-name>.");
+  const asrModel = option(args, "--asr-model") ?? "base";
+  if (!MODELS.includes(asrModel as ModelName)) throw new Error(`Unsupported ASR model: ${asrModel}`);
+  const endpoint = option(args, "--endpoint") ?? "http://127.0.0.1:1234/v1";
+  const outputPath = resolve(option(args, "--out") ??
+    join(dirname(resolve(inputPath)), `${basename(inputPath, extname(inputPath))}.fa.srt`));
+  const temporaryDirectory = await mkdtemp(join(tmpdir(), "opendub-dub-"));
+  const transcriptPath = join(temporaryDirectory, "transcript.en.json");
+  try {
+    process.stdout.write("Step 1/2: transcribing source media...\\n");
+    await transcribeCommand(["transcribe", inputPath, "--model", asrModel, "--out", transcriptPath,
+      "--ffmpeg", option(args, "--ffmpeg") ?? "ffmpeg", "--python", option(args, "--python") ?? "python3"]);
+    process.stdout.write("Step 2/2: translating transcript into Persian...\\n");
+    await translateCommand(["translate", transcriptPath, "--model", translationModel,
+      "--endpoint", endpoint, "--out", outputPath]);
+    process.stdout.write(`Complete: Persian subtitles saved to ${outputPath}\\n`);
+  } finally {
+    await rm(temporaryDirectory, { recursive: true, force: true });
+  }
+}
+
 async function main(args: readonly string[]): Promise<void> {
   const [command] = args;
   if (command === "--help" || command === "-h" || command === undefined) {
@@ -124,6 +152,7 @@ async function main(args: readonly string[]): Promise<void> {
   if (command === "render") return renderCommand(args);
   if (command === "transcribe") return transcribeCommand(args);
   if (command === "translate") return translateCommand(args);
+  if (command === "dub") return dubCommand(args);
   usage();
   throw new Error(`Unknown command: ${command}`);
 }

@@ -559,7 +559,7 @@ private fun extractAudio(context: Context, videoUri: Uri): File {
 private const val MAX_UPLOAD_BYTES = 250L * 1024L * 1024L
 
 private fun uploadAudio(baseUrl: String, audioFile: File, accessToken: String): String {
-    val boundary = "OpenDub-\${UUID.randomUUID()}"
+    val boundary = "OpenDub-${UUID.randomUUID()}"
     val header = (
         "--$boundary\r\n" +
             "Content-Disposition: form-data; name=\"audio\"; filename=\"audio.m4a\"\r\n" +

@@ -109,6 +109,7 @@ uvicorn opendub_server.main:app --host 127.0.0.1 --port 8000
 - `OPENDUB_JOB_SUBMISSIONS_PER_HOUR` (default: `8`)
 - `OPENDUB_AUTH_REGISTER_LIMIT` (default: `5` per IP per hour)
 - `OPENDUB_AUTH_LOGIN_LIMIT` (default: `10` per IP per hour)
+- `OPENDUB_AUTH_ACCOUNT_DELETE_LIMIT` (default: `3` per account per hour)
 - `OPENDUB_AUTH_RATE_WINDOW_SECONDS` (default: `3600`)
 - `OPENDUB_UPLOAD_DIR` (default: `/tmp/opendub/uploads`)
 - `OPENDUB_DATABASE_PATH` (default: `/tmp/opendub/data/opendub.sqlite3`)

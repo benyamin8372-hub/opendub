@@ -70,7 +70,7 @@ The first use downloads and caches model assets on the server. No third-party tr
 - Upload size and queue depth are bounded.
 - The API container runs as a non-root user with a read-only root filesystem, dropped Linux capabilities, and a loopback-only published port in Compose.
 
-The rate limiter is process-local and intended for the current single-worker deployment profile. It is not a distributed limiter. Do not scale multiple API workers or replicas without moving rate limits and job coordination to shared infrastructure.
+The rate limiter is process-local and intended for the current single-worker deployment profile. It is not a distributed limiter. If a reverse proxy is used, set `OPENDUB_TRUSTED_PROXIES` to the exact proxy IP addresses before relying on `X-Forwarded-For`; forwarded headers from untrusted peers are ignored. Do not scale multiple API workers or replicas without moving rate limits and job coordination to shared infrastructure.
 
 ## Important remaining limitations
 
@@ -78,9 +78,9 @@ This is still a development milestone, not a public-production release.
 
 - The waiting queue and in-flight worker state remain in process memory. After a restart, queued/processing jobs are marked failed and must be submitted again; completed transcripts remain available in SQLite until their retention expiry.
 - SQLite data includes translated transcripts and is not encrypted by the application. Protect the host disk/volume with storage encryption, backups access controls, and file permissions. Do not mount the data volume on an untrusted host.
-- The Android client has not yet been updated with account registration/login and secure token storage. Its current job calls will receive HTTP 401 until that client work lands.
+- The Android registration/login and encrypted token-storage implementation is in draft PR #15, stacked on the authentication backend; it must be integrated and tested against a deployed HTTPS server.
 - HTTPS must be configured at a trusted reverse proxy or managed ingress before internet exposure. Do not expose the current loopback-bound Compose port directly.
-- Email verification, account recovery, account deletion, admin moderation, distributed rate limiting, durable job storage, persistent queue recovery, request-body timeouts, monitoring, backups, and server-side quotas by storage/compute remain future work.
+- Email verification, account recovery, account deletion, admin moderation, distributed rate limiting, durable queue recovery, request-body timeouts, monitoring, backups, and server-side quotas by storage/compute remain future work.
 - The five-worker setting is a software concurrency ceiling, not a throughput guarantee. Model execution consumes significant RAM; benchmark the actual CPU/RAM/GPU and media sizes before enabling concurrency above one.
 - The model weights are downloaded on first use; ensure outbound connectivity and sufficient persistent disk space.
 
@@ -108,6 +108,8 @@ uvicorn opendub_server.main:app --host 127.0.0.1 --port 8000
 - `OPENDUB_DATABASE_PATH` (default: `/tmp/opendub/data/opendub.sqlite3`)
 - `OPENDUB_STALE_UPLOAD_TTL_SECONDS` (default: `86400`)
 - `OPENDUB_JOB_RETENTION_SECONDS` (default: `86400`; minimum one hour)
+- `OPENDUB_JOB_CLEANUP_INTERVAL_SECONDS` (default: `600`)
+- `OPENDUB_TRUSTED_PROXIES` (comma-separated exact trusted proxy IPs; empty by default)
 - `OPENDUB_WHISPER_MODEL` (default: `small`)
 - `OPENDUB_WHISPER_DEVICE` (default: `cpu`)
 - `OPENDUB_WHISPER_COMPUTE_TYPE` (default: `int8`)

@@ -1,0 +1,15 @@
+{
+  "name": "@opendub/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "opendub": "./dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@opendub/core": "workspace:*"
+  }
+}

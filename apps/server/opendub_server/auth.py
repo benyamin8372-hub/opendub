@@ -4,8 +4,9 @@ import hashlib
 import hmac
 import secrets
 import sqlite3
-from contextlib import contextmanager
 import time
+from collections import OrderedDict, deque
+from contextlib import contextmanager
 import uuid
 from pathlib import Path
 from typing import Iterator
@@ -186,20 +187,29 @@ class AuthStore:
 
 
 class RateLimiter:
-    """Single-process sliding-window limiter; deploy one API worker per instance."""
+    """Bounded single-process sliding-window limiter."""
+
+    MAX_TRACKED_KEYS = 10000
 
     def __init__(self):
-        from collections import defaultdict, deque
-
-        self._events = defaultdict(deque)
+        self._events: dict[str, deque[float]] = {}
+        self._recent: OrderedDict[str, float] = OrderedDict()
 
     def allow(self, key: str, limit: int, window_seconds: int) -> bool:
         now = time.monotonic()
-        events = self._events[key]
+        if key not in self._events and len(self._events) >= self.MAX_TRACKED_KEYS:
+            oldest_key, _ = self._recent.popitem(last=False)
+            self._events.pop(oldest_key, None)
+
+        events = self._events.setdefault(key, deque())
         cutoff = now - window_seconds
         while events and events[0] <= cutoff:
             events.popleft()
-        if len(events) >= limit:
-            return False
-        events.append(now)
-        return True
+
+        allowed = len(events) < limit
+        if allowed:
+            events.append(now)
+
+        self._recent.pop(key, None)
+        self._recent[key] = now
+        return allowed

@@ -1,33 +1,74 @@
-# OpenDub (هم‌زبان)
+# OpenDub
 
-**Local-first English → Persian subtitles and dubbing.**
+**تبدیل گفتار انگلیسی به زیرنویس فارسی**
 
-OpenDub is an open-source project for generating natural Persian subtitles from English audio and video while keeping media on the user's device by default.
+OpenDub پروژه‌ای متن‌باز برای ساخت زیرنویس فارسی از ویدئوهای دارای گفتار انگلیسی است. هدف محصول، یک اپ Native Android به همراه سرور پردازش خودمیزبان است.
 
-## Current status
+## وضعیت واقعی مخزن
 
-The project is in its initial development stage. The first milestone is a tested subtitle-rendering core and a small CLI. Local speech recognition and translation adapters will be added in subsequent milestones; this repository does not yet claim end-to-end transcription.
+شاخهٔ main هنوز نسخهٔ اولیهٔ هستهٔ زیرنویس و ابزارهای توسعه را نگه می‌دارد. معماری آنلاین اندروید و سرور در Pull Requestهای Draft در حال توسعه است و هنوز به main ادغام نشده است.
 
-## v0.1 direction
+بنابراین در حال حاضر:
+- اپلیکیشن عمومی آمادهٔ نصب یا انتشار نیست.
+- سرور عمومی یا دامنهٔ HTTPS عملیاتی تنظیم نشده است.
+- APK انتشار عمومی ساخته نشده است.
+- مدل‌های ASR و ترجمه در یک سرور عملیاتی روی فایل واقعی end-to-end اعتبارسنجی نشده‌اند.
+- هدف پنج پردازش هم‌زمان هنوز روی سخت‌افزار واقعی benchmark نشده است.
 
-- English → Persian only.
-- Local-first processing; no account or telemetry.
-- Pluggable speech recognition and translation adapters.
-- Persian SRT, WebVTT, and plain-text transcript output.
-- MIT licensed.
+## معماری هدف در شاخه‌های توسعه
 
-## Development
+1. انتخاب ویدئو روی گوشی اندروید.
+2. استخراج صدای ویدئو روی گوشی؛ فایل ویدئو به سرور ارسال نمی‌شود.
+3. ارسال فایل صوتی از طریق HTTPS به سرور OpenDub.
+4. تشخیص گفتار انگلیسی با faster-whisper روی سرور.
+5. ترجمهٔ قطعه‌های زمان‌دار با QuickMT (English → Persian).
+6. خروجی زیرنویس SRT، WebVTT یا TXT.
+7. سابقهٔ پردازش حساب‌محور، دانلود دوباره و حذف نتیجه.
 
-Requirements: Node.js 20+ and pnpm 9+.
+## اجزای در حال توسعه
 
-```bash
-pnpm install
-pnpm test
-pnpm build
-```
+- Android: Kotlin و Jetpack Compose.
+- API: FastAPI.
+- ASR: faster-whisper.
+- Translation: مدل QuickMT self-hosted.
+- Authentication: حساب کاربری، نشست bearer و مالکیت Job.
+- Storage: SQLite برای حساب‌ها، نشست‌ها و نتایج پایان‌یافته.
+- Deployment baseline: Docker و Compose با bind محلی روی 127.0.0.1.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the development workflow.
+## امنیت و حریم خصوصی
 
-## License
+شاخه‌های توسعه شامل رمزنگاری توکن در Android Keystore، هش گذرواژه با scrypt، مالکیت Job، rate limit، محدودیت حجم آپلود، حذف صوت موقت پس از ASR، نگهداری پیش‌فرض نتایج به مدت ۲۴ ساعت و حذف حساب با تأیید گذرواژه هستند.
 
-MIT. See [LICENSE](LICENSE).
+این موارد هنوز در مرحلهٔ بازبینی Draft قرار دارند و نباید معادل یک سرویس عملیاتی و تأییدشده تلقی شوند. SQLite در سطح برنامه رمزنگاری نشده است؛ میزبان باید از دیسک و backup محافظت کند. استقرار عمومی به HTTPS ingress، پایش، backup امن و آزمون بار نیاز دارد.
+
+اسناد توسعه‌ای:
+- [سیاست حریم خصوصی](docs/PRIVACY.md)
+- [شرایط استفاده](docs/TERMS.md)
+
+این دو سند نمونه‌اند و قبل از عرضهٔ عمومی باید با مشخصات میزبان، کشور محل ارائهٔ خدمت و الزامات حقوقی تطبیق داده شوند.
+
+## Pull Requestهای توسعه
+
+قابلیت‌های اصلی در زنجیرهٔ Draft PRها نگهداری می‌شوند؛ هیچ‌کدام از این PRها هنوز Merge نشده‌اند:
+
+- [PR #13 — Docker baseline](https://github.com/benyamin8372-hub/opendub/pull/13)
+- [PR #14 — احراز هویت و مالکیت Job](https://github.com/benyamin8372-hub/opendub/pull/14)
+- [PR #15 — ورود امن در اندروید](https://github.com/benyamin8372-hub/opendub/pull/15)
+- [PR #16 — ذخیرهٔ پایدار Jobها](https://github.com/benyamin8372-hub/opendub/pull/16)
+- [PR #17 — سابقه و خروجی‌های سه‌فرمتی](https://github.com/benyamin8372-hub/opendub/pull/17)
+- [PR #18 — حذف حساب کاربری](https://github.com/benyamin8372-hub/opendub/pull/18)
+- [PR #19 — صفحه‌بندی سابقهٔ پردازش](https://github.com/benyamin8372-hub/opendub/pull/19)
+
+ترتیب ادغام باید بر اساس وابستگی شاخه‌ها و پس از موفقیت CI و بازبینی کد تعیین شود. PRهای قدیمی‌تر نیز باید قبل از ادغام بررسی شوند؛ برخی مستندات معماری آفلاین با تصمیم جدید آنلاین جایگزین شده‌اند.
+
+## اجرای هستهٔ اولیه
+
+    pnpm install
+    pnpm test
+    pnpm build
+
+برای توسعهٔ سرور در شاخه‌های مربوطه، راهنمای apps/server را ببینید. تنظیم Compose فعلی فقط برای توسعهٔ محلی است و نباید مستقیماً در اینترنت باز شود.
+
+## مجوز
+
+کد پروژه تحت مجوز MIT است. برای مدل‌ها و وابستگی‌ها باید مجوزهای جداگانهٔ هر جزء نیز رعایت شوند.

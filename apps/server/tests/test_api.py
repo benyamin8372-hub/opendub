@@ -37,3 +37,19 @@ def test_rejects_non_audio_upload():
             files={"audio": ("notes.txt", b"not audio", "text/plain")},
         )
         assert response.status_code == 415
+
+
+def test_rejects_upload_when_queue_is_full(tmp_path, monkeypatch):
+    monkeypatch.setattr("opendub_server.main.UPLOAD_DIR", tmp_path)
+    monkeypatch.setattr("opendub_server.main.QUEUE_LIMIT", 1)
+    with TestClient(create_app()) as client:
+        first = client.post(
+            "/v1/jobs",
+            files={"audio": ("first.wav", b"audio", "audio/wav")},
+        )
+        second = client.post(
+            "/v1/jobs",
+            files={"audio": ("second.wav", b"audio", "audio/wav")},
+        )
+        assert first.status_code == 202
+        assert second.status_code == 429

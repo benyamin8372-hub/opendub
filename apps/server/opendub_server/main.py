@@ -59,7 +59,7 @@ def serialize_job(job: Job) -> JobResponse:
 
 def process_audio(audio_path: str) -> dict:
     """Run speech recognition, then translate each segment to Persian."""
-    transcript = transcribe_audio(audio_path)
+    transcript = transcribe_audio(Path(audio_path))
     return translate_transcript(transcript)
 
 

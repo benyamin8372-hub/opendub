@@ -8,11 +8,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile, status
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile, status, Response
 from pydantic import BaseModel
 
 from opendub_server.transcription import transcribe_audio
 from opendub_server.translation import translate_transcript
+from opendub_server.subtitles import render_subtitles
 
 MAX_CONCURRENT_JOBS = max(1, int(os.getenv("OPENDUB_MAX_CONCURRENT_JOBS", "5")))
 QUEUE_LIMIT = max(1, int(os.getenv("OPENDUB_QUEUE_LIMIT", "20")))
@@ -175,6 +176,28 @@ def create_app() -> FastAPI:
         if job is None:
             raise HTTPException(status_code=404, detail="Job not found")
         return serialize_job(job)
+
+    @app.get("/v1/jobs/{job_id}/subtitles")
+    async def download_subtitles(request: Request, job_id: str, format: str = "srt"):
+        output_format = format.lower()
+        if output_format not in {"srt", "vtt", "txt"}:
+            raise HTTPException(status_code=422, detail="Format must be srt, vtt, or txt")
+        job = request.app.state.jobs.get(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Job not found")
+        if job.status != "completed" or not job.transcript:
+            raise HTTPException(status_code=409, detail="Job is not completed")
+        try:
+            content, media_type = render_subtitles(job.transcript, output_format)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return Response(
+            content=content,
+            media_type=media_type,
+            headers={
+                "Content-Disposition": f'attachment; filename="opendub-{job_id}.{output_format}"'
+            },
+        )
 
     return app
 

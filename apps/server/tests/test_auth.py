@@ -145,6 +145,8 @@ def test_account_deletion_requires_password_and_removes_account_sessions_and_job
         assert wrong_password.status_code == 401
         assert client.get("/v1/auth/me", headers=headers).status_code == 200
         assert client.app.state.job_store.get("delete-account-completed-job") is not None
+        orphaned_audio = tmp_path / "delete-account-completed-job.wav"
+        orphaned_audio.write_bytes(b"temporary audio")
 
         deleted = client.request(
             "DELETE",
@@ -157,6 +159,7 @@ def test_account_deletion_requires_password_and_removes_account_sessions_and_job
         assert client.get("/v1/auth/me", headers=headers).status_code == 401
         assert client.app.state.job_store.get("delete-account-completed-job") is None
         assert client.app.state.auth_store.authenticate(payload["access_token"]) is None
+        assert not orphaned_audio.exists()
 
         # The username becomes available again after account deletion.
         recreated = client.post(
@@ -207,7 +210,8 @@ def _make_account_with_job(client, username, job_id, status):
     return payload, {"Authorization": f"Bearer {payload['access_token']}"}
 
 
-def test_account_deletion_requires_password_and_cascades_user_data():
+def test_account_deletion_requires_password_and_cascades_user_data(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "UPLOAD_DIR", tmp_path)
     with TestClient(main.create_app()) as client:
         payload, headers = _make_account_with_job(
             client,

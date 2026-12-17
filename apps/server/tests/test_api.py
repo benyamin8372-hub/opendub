@@ -183,3 +183,67 @@ def test_per_user_active_job_limit(tmp_path, monkeypatch):
         )
         assert first.status_code == 202
         assert second.status_code == 429
+
+
+def test_job_history_is_owner_scoped_and_paginated():
+    with TestClient(main.create_app()) as client:
+        owner = _register(client, "history_owner")
+        other = _register(client, "history_other")
+
+        created_ids = []
+        for index in range(3):
+            job_id = f"history-job-{index}"
+            job = main.Job(
+                id=job_id,
+                filename=f"clip-{index}.wav",
+                size_bytes=100 + index,
+                audio_path="/tmp/nonexistent",
+                owner_id=owner["user_id"],
+                status="completed",
+            )
+            client.app.state.job_store.create(job)
+            client.app.state.job_store.update(job_id, "completed")
+            created_ids.append(job_id)
+            time.sleep(0.002)
+
+        headers = {"Authorization": owner["Authorization"]}
+        first_page = client.get("/v1/jobs?limit=2", headers=headers)
+        assert first_page.status_code == 200
+        first_payload = first_page.json()
+        assert len(first_payload["items"]) == 2
+        assert first_payload["next_cursor"] is not None
+        assert all("transcript" not in item for item in first_payload["items"])
+
+        cursor = first_payload["next_cursor"]
+        second_page = client.get(
+            "/v1/jobs",
+            params={
+                "limit": 2,
+                "before_created_at": cursor["before_created_at"],
+                "before_id": cursor["before_id"],
+            },
+            headers=headers,
+        )
+        assert second_page.status_code == 200
+        assert len(second_page.json()["items"]) == 1
+        assert second_page.json()["next_cursor"] is None
+
+        returned = {
+            item["id"]
+            for item in first_payload["items"] + second_page.json()["items"]
+        }
+        assert returned == set(created_ids)
+
+        other_page = client.get(
+            "/v1/jobs",
+            headers={"Authorization": other["Authorization"]},
+        )
+        assert other_page.status_code == 200
+        assert other_page.json()["items"] == []
+
+        invalid_cursor = client.get(
+            "/v1/jobs?before_created_at=123",
+            headers=headers,
+        )
+        assert invalid_cursor.status_code == 422
+

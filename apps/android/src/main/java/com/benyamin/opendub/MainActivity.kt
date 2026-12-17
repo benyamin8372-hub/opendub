@@ -255,6 +255,10 @@ private fun OpenDubHome() {
                             accessToken = null
                             accountUsername = ""
                             password = ""
+                            jobHistory = emptyList()
+                            subtitleContent = null
+                            uploadConsentAccepted = false
+                            pendingDeleteJob = null
                             status = "از حساب خارج شدید."
                             if (oldToken != null) {
                                 Thread {
@@ -459,6 +463,10 @@ private fun OpenDubHome() {
                                         tokenStore.clear()
                                         accessToken = null
                                         accountUsername = ""
+                                        jobHistory = emptyList()
+                                        subtitleContent = null
+                                        uploadConsentAccepted = false
+                                        pendingDeleteJob = null
                                         status = "نشست شما منقضی یا باطل شده است؛ دوباره وارد شوید."
                                     } else {
                                         status = "پردازش ناموفق بود: ${error.message ?: "خطای ناشناخته"}"

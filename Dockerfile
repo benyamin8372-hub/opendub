@@ -16,6 +16,7 @@ WORKDIR /app
 COPY apps/server/requirements.txt ./requirements.txt
 RUN apt-get update \
     && apt-get install --no-install-recommends -y git build-essential libgomp1 \
+    && apt-mark manual libgomp1 \
     && pip install --no-cache-dir -r requirements.txt \
     && apt-get purge -y --auto-remove git build-essential \
     && rm -rf /var/lib/apt/lists/*

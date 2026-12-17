@@ -343,6 +343,7 @@ private fun OpenDubHome() {
                                 Text("حذف از سابقه")
                             }
                         }
+                    }
                 }
 
                 Button(

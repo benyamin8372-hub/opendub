@@ -14,7 +14,11 @@ RUN groupadd --system opendub \
 WORKDIR /app
 
 COPY apps/server/requirements.txt ./requirements.txt
-RUN pip install --no-cache-dir -r requirements.txt
+RUN apt-get update \
+    && apt-get install --no-install-recommends -y git \
+    && pip install --no-cache-dir -r requirements.txt \
+    && apt-get purge -y --auto-remove git \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY --chown=opendub:opendub apps/server/opendub_server ./opendub_server
 

@@ -43,7 +43,7 @@ Enter the deployed server base URL in the app, for example `https://opendub.exam
 - The UI displays textual processing states, not a precise percentage.
 - Processing duration depends on audio length and server hardware.
 - The backend currently keeps job queue, job metadata, and transcripts in process memory; server restarts lose active jobs and completed results.
-- Job history currently displays the newest 20 records and does not yet support filtering or pagination in the UI.
+- Job history loads 20 records at a time and supports loading older records through the server cursor; search and filtering are not implemented.
 - Account deletion and password recovery are not implemented.
 - Server HTTPS ingress, durable job storage, distributed rate limiting, monitoring, and measured capacity remain required before public launch.
 

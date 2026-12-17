@@ -188,15 +188,19 @@ private fun OpenDubHome() {
                                 status = "نام کاربری و گذرواژه را وارد کنید."
                                 return@Button
                             }
+                            val enteredUsername = username.trim()
+                            val enteredPassword = password
+                            val shouldRegister = registerMode
                             isAuthenticating = true
-                            status = if (registerMode) "در حال ساخت حساب..." else "در حال ورود..."
+                            password = ""
+                            status = if (shouldRegister) "در حال ساخت حساب..." else "در حال ورود..."
                             Thread {
                                 try {
                                     val result = authenticateUser(
                                         baseUrl = baseUrl,
-                                        username = username.trim(),
-                                        password = password,
-                                        register = registerMode
+                                        username = enteredUsername,
+                                        password = enteredPassword,
+                                        register = shouldRegister
                                     )
                                     tokenStore.save(result.first, result.second)
                                     mainHandler.post {
@@ -298,11 +302,12 @@ private fun OpenDubHome() {
                             onClick = {
                                 val token = accessToken ?: return@Button
                                 val baseUrl = serverUrl.trim().trimEnd('/')
+                                val chosenFormat = outputFormat
                                 isProcessing = true
                                 status = "در حال دریافت زیرنویس قبلی..."
                                 Thread {
                                     try {
-                                        val content = downloadSubtitle(baseUrl, item.id, token, outputFormat)
+                                        val content = downloadSubtitle(baseUrl, item.id, token, chosenFormat)
                                         mainHandler.post {
                                             selectedVideoName = item.filename
                                             subtitleContent = content

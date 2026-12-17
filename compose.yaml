@@ -7,8 +7,7 @@ services:
     restart: unless-stopped
     init: true
     ports:
-      # Bind to loopback only. Put an authenticated HTTPS reverse proxy in front
-      # only after the security milestone is complete.
+      # Loopback only; do not expose publicly before authentication is implemented.
       - "127.0.0.1:8000:8000"
     environment:
       OPENDUB_MAX_CONCURRENT_JOBS: "1"
@@ -23,16 +22,14 @@ services:
       HF_HOME: /var/cache/opendub/huggingface
     volumes:
       - opendub-model-cache:/var/cache/opendub
-    tmpfs:
-      - /tmp/opendub/uploads:rw,noexec,nosuid,size=300m,mode=1777
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=512m,mode=1777
       - /var/tmp:rw,noexec,nosuid,size=64m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     healthcheck:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=4)"]
       interval: 30s

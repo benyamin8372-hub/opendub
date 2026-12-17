@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import logging
 import os
 import re
 import time
@@ -34,6 +35,7 @@ DATABASE_PATH = Path(os.getenv("OPENDUB_DATABASE_PATH", "/tmp/opendub/data/opend
 STALE_UPLOAD_TTL_SECONDS = max(3600, int(os.getenv("OPENDUB_STALE_UPLOAD_TTL_SECONDS", "86400")))
 JOB_RETENTION_SECONDS = max(3600, int(os.getenv("OPENDUB_JOB_RETENTION_SECONDS", "86400")))
 JOB_CLEANUP_INTERVAL_SECONDS = max(60, int(os.getenv("OPENDUB_JOB_CLEANUP_INTERVAL_SECONDS", "600")))
+LOGGER = logging.getLogger(__name__)
 TRUSTED_PROXY_IPS = {
     ip.strip() for ip in os.getenv("OPENDUB_TRUSTED_PROXIES", "").split(",") if ip.strip()
 }
@@ -104,20 +106,26 @@ async def _transcription_worker(app: FastAPI) -> None:
         if job is None:
             queue.task_done()
             continue
+
         job.status = "processing"
-        app.state.job_store.update(job.id, "processing")
         app.state.processing_jobs += 1
         try:
+            app.state.job_store.update(job.id, "processing")
             job.transcript = await asyncio.to_thread(process_audio, job.audio_path)
             job.status = "completed"
             app.state.job_store.update(job.id, "completed", transcript=job.transcript)
         except Exception:
             job.status = "failed"
             job.error = "Audio processing failed. Please retry the job."
-            app.state.job_store.update(job.id, "failed", error=job.error)
+            try:
+                app.state.job_store.update(job.id, "failed", error=job.error)
+            except Exception:
+                # A database outage must not permanently kill this worker.
+                LOGGER.exception("Could not persist failed status for job %s", job.id)
         finally:
-            Path(job.audio_path).unlink(missing_ok=True)
-            app.state.processing_jobs -= 1
+            with suppress(OSError):
+                Path(job.audio_path).unlink(missing_ok=True)
+            app.state.processing_jobs = max(0, app.state.processing_jobs - 1)
             queue.task_done()
 
 

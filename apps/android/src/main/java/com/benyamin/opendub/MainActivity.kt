@@ -380,6 +380,8 @@ private fun OpenDubHome() {
                         isProcessing = true
                         subtitleContent = null
                         status = "در حال استخراج صدای ویدئو..."
+                        val chosenFormat = outputFormat
+                        val chosenFilename = selectedVideoName ?: "video"
                         Thread {
                             try {
                                 val audioFile = extractAudio(context, uri)
@@ -393,9 +395,17 @@ private fun OpenDubHome() {
                                 waitForCompletion(baseUrl, jobId, token) { message ->
                                     mainHandler.post { status = message }
                                 }
-                                val srt = downloadSubtitle(baseUrl, jobId, token)
+                                val subtitles = downloadSubtitle(baseUrl, jobId, token, chosenFormat)
                                 mainHandler.post {
-                                    subtitleContent = srt
+                                    subtitleContent = subtitles
+                                    jobHistory = listOf(
+                                        JobHistoryItem(
+                                            jobId,
+                                            chosenFilename,
+                                            "completed",
+                                            System.currentTimeMillis() / 1000.0
+                                        )
+                                    ) + jobHistory.filterNot { it.id == jobId }
                                     isProcessing = false
                                     status = "زیرنویس فارسی آماده است. برای ذخیره روی دکمه زیر بزنید."
                                 }
@@ -425,11 +435,11 @@ private fun OpenDubHome() {
                     Button(
                         onClick = {
                             val baseName = selectedVideoName?.substringBeforeLast('.', "subtitle") ?: "subtitle"
-                            saveSubtitle.launch("$baseName.fa.srt")
+                            saveSubtitle.launch("$baseName.fa.$outputFormat")
                         },
                         modifier = Modifier.padding(top = 12.dp)
                     ) {
-                        Text("ذخیره زیرنویس SRT")
+                        Text("ذخیره زیرنویس ${outputFormat.uppercase()}")
                     }
                 }
                 Text(
@@ -602,8 +612,14 @@ private fun waitForCompletion(
     error("زمان انتظار برای پردازش به پایان رسید.")
 }
 
-private fun downloadSubtitle(baseUrl: String, jobId: String, accessToken: String): String {
-    val connection = (URL("$baseUrl/v1/jobs/$jobId/subtitles?format=srt").openConnection() as HttpURLConnection).apply {
+private fun downloadSubtitle(
+    baseUrl: String,
+    jobId: String,
+    accessToken: String,
+    format: String
+): String {
+    require(format in setOf("srt", "vtt", "txt")) { "فرمت زیرنویس پشتیبانی نمی‌شود." }
+    val connection = (URL("$baseUrl/v1/jobs/$jobId/subtitles?format=$format").openConnection() as HttpURLConnection).apply {
         requestMethod = "GET"
         connectTimeout = 15_000
         readTimeout = 60_000
@@ -616,6 +632,33 @@ private fun downloadSubtitle(baseUrl: String, jobId: String, accessToken: String
             error("HTTP $code: $body")
         }
         return connection.inputStream.bufferedReader(Charsets.UTF_8).use(BufferedReader::readText)
+    } finally {
+        connection.disconnect()
+    }
+}
+
+private fun fetchJobHistory(baseUrl: String, accessToken: String): List<JobHistoryItem> {
+    val connection = (URL("$baseUrl/v1/jobs?limit=20").openConnection() as HttpURLConnection).apply {
+        requestMethod = "GET"
+        connectTimeout = 15_000
+        readTimeout = 30_000
+        setRequestProperty("Authorization", "Bearer $accessToken")
+    }
+    try {
+        val code = connection.responseCode
+        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+        val body = stream?.bufferedReader()?.use(BufferedReader::readText).orEmpty()
+        if (code !in 200..299) error("HTTP $code: $body")
+        val items = JSONObject(body).getJSONArray("items")
+        return (0 until items.length()).map { index ->
+            val item = items.getJSONObject(index)
+            JobHistoryItem(
+                id = item.getString("id"),
+                filename = item.getString("filename"),
+                status = item.getString("status"),
+                createdAt = item.optDouble("created_at", 0.0)
+            )
+        }
     } finally {
         connection.disconnect()
     }

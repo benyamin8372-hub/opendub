@@ -12,6 +12,7 @@ from fastapi import FastAPI, File, HTTPException, Request, UploadFile, status
 from pydantic import BaseModel
 
 from opendub_server.transcription import transcribe_audio
+from opendub_server.translation import translate_transcript
 
 MAX_CONCURRENT_JOBS = max(1, int(os.getenv("OPENDUB_MAX_CONCURRENT_JOBS", "5")))
 QUEUE_LIMIT = max(1, int(os.getenv("OPENDUB_QUEUE_LIMIT", "20")))
@@ -55,6 +56,12 @@ def serialize_job(job: Job) -> JobResponse:
     )
 
 
+def process_audio(audio_path: str) -> dict:
+    """Run speech recognition, then translate each segment to Persian."""
+    transcript = transcribe_audio(audio_path)
+    return translate_transcript(transcript)
+
+
 async def transcription_worker(app: FastAPI) -> None:
     queue = app.state.queue
     while True:
@@ -66,12 +73,11 @@ async def transcription_worker(app: FastAPI) -> None:
         job.status = "processing"
         app.state.processing_jobs += 1
         try:
-            job.transcript = await asyncio.to_thread(transcribe_audio, job.audio_path)
+            job.transcript = await asyncio.to_thread(process_audio, job.audio_path)
             job.status = "completed"
         except Exception:
-            # Keep internal exception details out of the public API response.
             job.status = "failed"
-            job.error = "Speech recognition failed. Please retry the job."
+            job.error = "Audio processing failed. Please retry the job."
         finally:
             Path(job.audio_path).unlink(missing_ok=True)
             app.state.processing_jobs -= 1
@@ -98,8 +104,8 @@ async def lifespan(app: FastAPI):
 def create_app() -> FastAPI:
     app = FastAPI(
         title="OpenDub API",
-        version="0.2.0",
-        description="Online audio transcription API powered by faster-whisper.",
+        version="0.3.0",
+        description="Online English speech recognition and Persian translation API.",
         lifespan=lifespan,
     )
     app.state.jobs = {}

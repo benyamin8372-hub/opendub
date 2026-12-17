@@ -13,7 +13,11 @@ Native Android application built with Kotlin and Jetpack Compose.
 7. Choose SRT, WebVTT, or TXT output and save the translated subtitles through Android's document picker.
 8. Reopen recent completed jobs from the account's history and download their subtitles again.
 
-The app does not perform speech recognition or translation on-device. Video files are not uploaded; only the extracted audio is sent to the server. The temporary audio file is deleted from the app cache after upload attempts complete.
+The app does not perform speech recognition or translation on-device. Video files are not uploaded; only the extracted audio is sent to the server after the user confirms the upload/retention notice. The temporary audio file is streamed with a fixed content length and deleted from the app cache after upload attempts complete. The app rejects extracted audio larger than 250 MiB before upload.
+
+## Privacy and consent
+
+Before processing each newly selected video, the user must confirm that only the extracted audio is uploaded to the HTTPS server. The current backend removes raw audio after ASR in the normal processing path and retains completed job metadata and translated text for 24 hours by default. See `docs/PRIVACY.md` and `docs/TERMS.md` for the development-stage data handling notes; these documents still require legal/operational review before public launch.
 
 ## Account and token security
 

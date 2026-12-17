@@ -11,7 +11,7 @@ Native Android application built with Kotlin and Jetpack Compose.
 5. Upload the audio to the authenticated OpenDub server.
 6. Poll the owned job while the server runs faster-whisper and English-to-Persian translation.
 7. Choose SRT, WebVTT, or TXT output and save the translated subtitles through Android's document picker.
-8. Reopen recent completed jobs from the account's history and download their subtitles again.
+8. Reopen recent completed jobs from the account's history, download their subtitles again, or delete completed/failed results from the account history.
 
 The app does not perform speech recognition or translation on-device. Video files are not uploaded; only the extracted audio is sent to the server after the user confirms the upload/retention notice. The temporary audio file is streamed with a fixed content length and deleted from the app cache after upload attempts complete. The app rejects extracted audio larger than 250 MiB before upload.
 
@@ -43,6 +43,7 @@ Enter the deployed server base URL in the app, for example `https://opendub.exam
 - Processing duration depends on audio length and server hardware.
 - The backend currently keeps job queue, job metadata, and transcripts in process memory; server restarts lose active jobs and completed results.
 - Job history currently displays the newest 20 records and does not yet support filtering or pagination in the UI.
+- Account deletion and password recovery are not implemented.
 - Server HTTPS ingress, durable job storage, distributed rate limiting, monitoring, and measured capacity remain required before public launch.
 
 ## Build checks
